@@ -150,7 +150,7 @@ token expect(token_kind tk) {
 // parser utility functions
 
 ast_node *ast_node_init(ast_node_kind kind) {
-  ast_node *n = malloc(sizeof(ast_node));
+  ast_node *n = calloc(1, sizeof(ast_node));
   assert(n != NULL);
   n->kind = kind;
   // semantic info
@@ -971,7 +971,7 @@ ast_node *parse_formal_type() {
     break;
   default:
     parse_error("expected formal type");
-    free(node);
+    ast_node_free(node);
     node = NULL;
     break;
   }
