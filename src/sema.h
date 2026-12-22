@@ -1,0 +1,43 @@
+#ifndef SEMA_H
+#define SEMA_H
+
+#include "containers.h"
+#include "global.h"
+#include "parser.h"
+#include <stdint.h>
+
+typedef struct scope {
+  struct scope *parent;
+  uint8_t depth;
+  hashmap_string *symbol_table;
+} scope;
+
+void scope_push();
+void scope_pop();
+
+void add_module(name *name);
+
+symbol *lookup(name *ident);
+symbol *lookup_current_scope(name *ident);
+symbol *lookup_global_scope(name *ident);
+symbol *lookup_module_scope(name *prefix, name *ident);
+symbol *declare(name *ident, symbol_kind kind);
+
+void export_symbol(symbol *symbol);
+
+void analyzer_init();
+void analyzer_free();
+
+void sort_modules(ast_nodes *modules);
+
+// semantic analyzer functions
+
+void analyze_modules(ast_nodes *modules);
+
+void analyze_module(ast_node *module);
+void analyze_import(ast_node *node);
+void analyze_declaration(ast_node *node);
+void analyze_stmt(ast_node *stmt);
+void analyze_expr(ast_node *expr);
+
+#endif // SEMA_H

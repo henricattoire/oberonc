@@ -1,0 +1,9 @@
+build/
+oberonc
+oberonc_test
+TODO.md
+# clangd
+compile_commands.json
+.cache/clangd
+# oberon 2 source files
+*.ob2

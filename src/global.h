@@ -1,0 +1,154 @@
+#ifndef GLOBAL_H
+#define GLOBAL_H
+
+#include "containers.h"
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+
+// current file information
+
+typedef struct file_t {
+  FILE *fp;
+  char *filename;
+  numbers location;
+} file_t;
+
+extern file_t file;
+
+void open_file_fn(const char *filename);
+void open_file_fp(FILE *fp);
+void close_file();
+
+void file_location_add_columns(int n);
+void file_location_add_line();
+
+char *get_current_filename();
+int get_current_line();
+int get_current_column();
+
+// names
+
+typedef char name;
+
+void name_table_init();
+void name_table_free();
+name *name_table_insert(const char *lexeme);
+name *name_table_find(const char *lexeme);
+
+// types and symbols
+
+typedef enum {
+  TYPE_BOOLEAN,
+  TYPE_STRING,
+  TYPE_CHAR,
+  TYPE_SHORTINT,
+  TYPE_INTEGER,
+  TYPE_LONGINT,
+  TYPE_REAL,
+  TYPE_LONGREAL,
+  TYPE_SET,
+  TYPE_ARRAY,
+  TYPE_RECORD,
+  TYPE_POINTER,
+  TYPE_PROCEDURE,
+  TYPE_NIL
+} type_kind;
+
+typedef struct types {
+  struct type **data;
+  size_t len;
+  size_t cap;
+} types;
+
+typedef struct type {
+  type_kind kind;
+
+  union {
+    struct {
+      int size;
+      struct type *type;
+    } array;
+    struct {
+      hashmap_string *public_fields;
+      hashmap_string *private_fields;
+      struct type *base;
+      name *declaring_module;
+    } record;
+    struct {
+      struct type *type;
+    } pointer;
+    struct {
+      types args;
+      bools is_variable;
+      struct type *return_type;
+    } procedure;
+  };
+
+  uint16_t refcount;
+} type;
+
+const char *type_str(type *type);
+
+type *type_init(type_kind kind);
+type *type_use(type *type);
+void type_free(type *type);
+
+typedef enum {
+  CONSTANT_INTEGER,
+  CONSTANT_REAL,
+  CONSTANT_CHAR,
+  CONSTANT_STRING,
+  CONSTANT_SET
+} constant_kind;
+
+typedef struct constant {
+  constant_kind kind;
+  union {
+    int64_t integer;
+    double real;
+    bool boolean;
+    char character;
+    char *string;
+    uint64_t set;
+  } value;
+} constant;
+
+typedef enum {
+  SYMBOL_MODULE,
+  SYMBOL_CONSTANT,
+  SYMBOL_TYPE,
+  SYMBOL_VARIABLE,
+  SYMBOL_PARAMETER,
+  SYMBOL_PROCEDURE
+} symbol_kind;
+
+typedef struct symbol {
+  name *ident;
+  type *type;
+  symbol_kind kind;
+
+  union {
+    struct {
+      name *name;
+    } module;
+    constant constant;
+    struct {
+      bool variable;
+    } parameter;
+    struct {
+      bool assignable;
+      bool declared;
+    } procedure;
+  };
+
+  uint16_t refcount;
+} symbol;
+
+const char *symbol_str(type *type);
+
+symbol *symbol_init(name *ident, symbol_kind kind, type *type);
+symbol *symbol_use(symbol *symbol);
+void symbol_free(symbol *symbol);
+
+#endif // GLOBAL_H
