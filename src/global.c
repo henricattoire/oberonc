@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "global.h"
 #include "containers.h"
+#include "str.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -181,6 +182,7 @@ type *type_init(type_kind kind) {
   type *t = malloc(sizeof(type));
   assert(t != NULL);
   t->kind = kind;
+  t->name = NULL;
   t->refcount = 1;
   return t;
 }
@@ -238,9 +240,87 @@ void type_free(type *type) {
   }
 }
 
+static void type_append(char *buf, type *type) {
+  if (type == NULL) {
+    str_append(buf, "UNKNOWN");
+    return;
+  }
+  // NOTE: if type has name, print that; recursive types always have a name,
+  //       so this also prevents recursion
+  if (type->name != NULL) {
+    str_append(buf, "%s", type->name);
+    return;
+  }
+  switch (type->kind) {
+  case TYPE_BOOLEAN:
+    str_append(buf, "BOOLEAN");
+    break;
+  case TYPE_STRING:
+    str_append(buf, "STRING");
+    break;
+  case TYPE_CHAR:
+    str_append(buf, "CHAR");
+    break;
+  case TYPE_SHORTINT:
+    str_append(buf, "SHORTINT");
+    break;
+  case TYPE_INTEGER:
+    str_append(buf, "INTEGER");
+    break;
+  case TYPE_LONGINT:
+    str_append(buf, "LONGINT");
+    break;
+  case TYPE_REAL:
+    str_append(buf, "REAL");
+    break;
+  case TYPE_LONGREAL:
+    str_append(buf, "LONGREAL");
+    break;
+  case TYPE_SET:
+    str_append(buf, "SET");
+    break;
+  case TYPE_ARRAY:
+    if (type->array.size == -1) {
+      str_append(buf, "ARRAY OF ");
+    } else {
+      str_append(buf, "ARRAY %d OF ", type->array.size);
+    }
+    type_append(buf, type->array.type);
+    break;
+  case TYPE_RECORD:
+    str_append(buf, "RECORD");
+    break;
+  case TYPE_POINTER:
+    str_append(buf, "POINTER TO ");
+    type_append(buf, type->pointer.type);
+    break;
+  case TYPE_PROCEDURE:
+    str_append(buf, "PROCEDURE (");
+    for (size_t i = 0; i < type->procedure.args.len; i++) {
+      if (i > 0) {
+        str_append(buf, "; ");
+      }
+      if (type->procedure.is_variable.data[i]) {
+        str_append(buf, "VAR ");
+      }
+      type_append(buf, type->procedure.args.data[i]);
+    }
+    str_append(buf, ")");
+    if (type->procedure.return_type != NULL) {
+      str_append(buf, ": ");
+      type_append(buf, type->procedure.return_type);
+    }
+    break;
+  case TYPE_NIL:
+    str_append(buf, "NIL");
+    break;
+  }
+}
+
 const char *type_str(type *type) {
-  // TODO
-  return "";
+  char *buf = str_buffer();
+  type_append(buf, type);
+  return buf;
 }
 
 // symbols
@@ -271,4 +351,31 @@ void symbol_free(symbol *symbol) {
     type_free(symbol->type);
     free(symbol);
   }
+}
+
+static const char *symbol_kind_str(symbol *symbol) {
+  switch (symbol->kind) {
+  case SYMBOL_MODULE:
+    return "MODULE";
+  case SYMBOL_CONSTANT:
+    return "CONSTANT";
+  case SYMBOL_TYPE:
+    return "TYPE";
+  case SYMBOL_VARIABLE:
+    return "VARIABLE";
+  case SYMBOL_PARAMETER:
+    return symbol->parameter.variable ? "VAR PARAMETER" : "PARAMETER";
+  case SYMBOL_PROCEDURE:
+    return "PROCEDURE";
+  }
+  return "UNKNOWN";
+}
+
+const char *symbol_str(symbol *symbol) {
+  if (symbol == NULL) {
+    return "UNKNOWN";
+  }
+  char *buf = str_buffer();
+  str_append(buf, "%s %s", symbol_kind_str(symbol), symbol->ident);
+  return buf;
 }

@@ -63,6 +63,8 @@ typedef struct types {
 
 typedef struct type {
   type_kind kind;
+  // NOTE: used for type 2 str conversion; NULL for basic and anonymous types
+  name *name;
 
   union {
     struct {
@@ -145,7 +147,7 @@ typedef struct symbol {
   uint16_t refcount;
 } symbol;
 
-const char *symbol_str(type *type);
+const char *symbol_str(symbol *symbol);
 
 symbol *symbol_init(name *ident, symbol_kind kind, type *type);
 symbol *symbol_use(symbol *symbol);

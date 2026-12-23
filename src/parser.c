@@ -25,7 +25,7 @@ void parser_init() {
 
 bool parser_done() { return parser.current_token.kind == TOKEN_EOF; }
 
-void parse_error(const char *fmt, ...) {
+void parser_diagnostic(diagnostic_kind kind, const char *fmt, ...) {
   if (!parser.panic) {
     char msg[512];
     // format message
@@ -35,10 +35,8 @@ void parse_error(const char *fmt, ...) {
     va_end(args);
 
     add_diagnostic(msg, get_current_filename(), get_current_line(),
-                   get_current_column(), DIAGNOSTIC_ERROR,
-                   DIAGNOSTIC_STAGE_PARSER);
-
-    parser.panic = true;
+                   get_current_column(), kind, DIAGNOSTIC_STAGE_PARSER);
+    parser.panic = kind == DIAGNOSTIC_ERROR;
   }
 }
 
@@ -138,8 +136,9 @@ token synthesize(token_kind tk) {
 token expect(token_kind tk) {
   token token;
   if (peek().kind != tk) {
-    parse_error("expected %s but got %s", token_kind_str(tk, true),
-                token_kind_str(peek().kind, true));
+    parser_diagnostic(DIAGNOSTIC_ERROR, "expected %s but got %s",
+                      token_kind_str(tk, true),
+                      token_kind_str(peek().kind, true));
     token = synthesize(tk);
   } else {
     token = advance();
@@ -370,24 +369,47 @@ void print_indent(int indent) {
   }
 }
 
-void print_sexpr(const char *name, const char *value, int indent) {
-  assert(name != NULL);
-  print_indent(indent);
-  printf("(%s", name);
-  if (value != NULL) {
-    printf(" %s)\n", value);
-  } else {
-    printf(")\n");
+void print_sema(ast_node *node) {
+  if (node == NULL) {
+    return;
+  }
+  symbol *symbol = node->sema.symbol;
+  type *type = node->sema.type;
+  // NOTE: declarations only have a symbol, so use the type of the symbol
+  if (type == NULL && symbol != NULL && node->kind == AST_NODE_DECLARATION) {
+    type = symbol->type;
+  }
+  if (symbol != NULL) {
+    printf(" <symbol: %s>", symbol_str(symbol));
+  }
+  if (type != NULL) {
+    printf(" <type: %s>", type_str(type));
   }
 }
 
-void print_sexpr_open(const char *name, const char *value, int indent) {
+void print_sexpr(const char *name, const char *value, ast_node *node,
+                 int indent) {
   assert(name != NULL);
   print_indent(indent);
   printf("(%s", name);
   if (value != NULL) {
     printf(" %s", value);
   }
+  // NOTE: analyzer information of node (if any) is printed next to name and
+  //       value
+  print_sema(node);
+  printf(")\n");
+}
+
+void print_sexpr_open(const char *name, const char *value, ast_node *node,
+                      int indent) {
+  assert(name != NULL);
+  print_indent(indent);
+  printf("(%s", name);
+  if (value != NULL) {
+    printf(" %s", value);
+  }
+  print_sema(node);
   printf("\n");
 }
 
@@ -418,7 +440,7 @@ void print_ast_nodes(ast_nodes nodes, int indent) {
 
 void print_ast_node(ast_node *node, int indent) {
   if (node == NULL) {
-    print_sexpr("Error", NULL, indent);
+    print_sexpr("Error", NULL, NULL, indent);
     return;
   }
 
@@ -426,7 +448,7 @@ void print_ast_node(ast_node *node, int indent) {
 
   switch (node->kind) {
   case AST_NODE_MODULE:
-    print_sexpr_open("Module", node->module.ident, indent);
+    print_sexpr_open("Module", node->module.ident, node, indent);
     print_sexpr_label("imports", indent + 1);
     print_ast_nodes(node->module.imports, indent + 2);
     print_sexpr_label("declarations", indent + 1);
@@ -442,17 +464,17 @@ void print_ast_node(ast_node *node, int indent) {
       snprintf(buf, sizeof(buf), "%s %s", node->import.module,
                node->import.binding);
     }
-    print_sexpr("Import", node->import.module, indent);
+    print_sexpr("Import", buf, node, indent);
     break;
   case AST_NODE_FORMAL_PARAMETER:
     snprintf(buf, sizeof(buf), "FormalParameter%s",
              node->formal_parameter.variable ? "*" : "");
-    print_sexpr_open(buf, node->formal_parameter.ident, indent);
+    print_sexpr_open(buf, node->formal_parameter.ident, node, indent);
     print_ast_node(node->formal_parameter.type, indent + 2);
     print_sexpr_close(indent);
     break;
   case AST_NODE_FORMAL_PARAMETERS:
-    print_sexpr_open("FormalParameters", NULL, indent);
+    print_sexpr_open("FormalParameters", NULL, node, indent);
     print_sexpr_label("parameters", indent + 1);
     print_ast_nodes(node->formal_parameters.parameters, indent + 2);
     if (node->formal_parameters.return_type != NULL) {
@@ -464,7 +486,7 @@ void print_ast_node(ast_node *node, int indent) {
   case AST_NODE_DECLARATION:
     switch (node->declaration.kind) {
     case AST_DECLARATION_CONST:
-      print_sexpr_open("ConstDecl", NULL, indent);
+      print_sexpr_open("ConstDecl", NULL, node, indent);
       print_sexpr_label("identifier", indent + 1);
       print_ast_node(node->declaration.identdef, indent + 2);
       print_sexpr_label("expression", indent + 1);
@@ -472,7 +494,7 @@ void print_ast_node(ast_node *node, int indent) {
       print_sexpr_close(indent);
       break;
     case AST_DECLARATION_TYPE:
-      print_sexpr_open("TypeDecl", NULL, indent);
+      print_sexpr_open("TypeDecl", NULL, node, indent);
       print_sexpr_label("identifier", indent + 1);
       print_ast_node(node->declaration.identdef, indent + 2);
       print_sexpr_label("type", indent + 1);
@@ -480,7 +502,7 @@ void print_ast_node(ast_node *node, int indent) {
       print_sexpr_close(indent);
       break;
     case AST_DECLARATION_VAR:
-      print_sexpr_open("VarDecl", NULL, indent);
+      print_sexpr_open("VarDecl", NULL, node, indent);
       print_sexpr_label("identifier", indent + 1);
       print_ast_node(node->declaration.identdef, indent + 2);
       print_sexpr_label("type", indent + 1);
@@ -490,7 +512,7 @@ void print_ast_node(ast_node *node, int indent) {
     case AST_DECLARATION_PROCEDURE:
       snprintf(buf, sizeof(buf), "ProcedureDecl%s",
                node->declaration.procedure_declaration.assignable ? "*" : "");
-      print_sexpr_open(buf, NULL, indent);
+      print_sexpr_open(buf, NULL, node, indent);
       print_sexpr_label("identifier", indent + 1);
       print_ast_node(node->declaration.identdef, indent + 2);
       print_sexpr_label("parameters", indent + 1);
@@ -504,7 +526,7 @@ void print_ast_node(ast_node *node, int indent) {
       print_sexpr_close(indent);
       break;
     case AST_DECLARATION_PROCEDURE_FORWARD:
-      print_sexpr_open("ProcedureFwDecl", NULL, indent);
+      print_sexpr_open("ProcedureFwDecl", NULL, node, indent);
       print_sexpr_label("identifier", indent + 1);
       print_ast_node(node->declaration.identdef, indent + 2);
       print_sexpr_label("parameters", indent + 1);
@@ -515,7 +537,7 @@ void print_ast_node(ast_node *node, int indent) {
     };
     break;
   case AST_NODE_FIELD:
-    print_sexpr_open("Field", NULL, indent);
+    print_sexpr_open("Field", NULL, node, indent);
     print_ast_node(node->field.identdef, indent + 1);
     print_ast_node(node->field.type, indent + 1);
     print_sexpr_close(indent);
@@ -523,12 +545,12 @@ void print_ast_node(ast_node *node, int indent) {
   case AST_NODE_TYPE:
     switch (node->type.kind) {
     case AST_TYPE_QUALIDENT:
-      print_sexpr_open("IdentType", NULL, indent);
+      print_sexpr_open("IdentType", NULL, node, indent);
       print_ast_node(node->type.qualident, indent + 1);
       print_sexpr_close(indent);
       break;
     case AST_TYPE_ARRAY:
-      print_sexpr_open("ArrayType", NULL, indent);
+      print_sexpr_open("ArrayType", NULL, node, indent);
       print_sexpr_label("sizes", indent + 1);
       // NOTE: if empty, formal array type
       print_ast_nodes(node->type.array.sizes, indent + 2);
@@ -537,7 +559,7 @@ void print_ast_node(ast_node *node, int indent) {
       print_sexpr_close(indent);
       break;
     case AST_TYPE_RECORD:
-      print_sexpr_open("RecordType", NULL, indent);
+      print_sexpr_open("RecordType", NULL, node, indent);
       if (node->type.record.base_type != NULL) {
         print_sexpr_label("base", indent + 1);
         print_ast_node(node->type.record.base_type, indent + 2);
@@ -547,64 +569,64 @@ void print_ast_node(ast_node *node, int indent) {
       print_sexpr_close(indent);
       break;
     case AST_TYPE_POINTER:
-      print_sexpr_open("PointerType", NULL, indent);
+      print_sexpr_open("PointerType", NULL, node, indent);
       print_ast_node(node->type.pointer, indent + 1);
       print_sexpr_close(indent);
       break;
     case AST_TYPE_PROCEDURE:
-      print_sexpr_open("ProcedureType", NULL, indent);
+      print_sexpr_open("ProcedureType", NULL, node, indent);
       print_ast_node(node->type.procedure, indent + 1);
       print_sexpr_close(indent);
       break;
     }
     break;
   case AST_NODE_ASSIGNMENT:
-    print_sexpr_open("Assignment", NULL, indent);
+    print_sexpr_open("Assignment", NULL, node, indent);
     print_ast_node(node->assignment.designator, indent + 1);
     print_ast_node(node->assignment.expression, indent + 1);
     print_sexpr_close(indent);
     break;
   case AST_NODE_DESIGNATOR:
-    print_sexpr_open("Designator", NULL, indent);
+    print_sexpr_open("Designator", NULL, node, indent);
     print_sexpr_label("base", indent + 1);
-    print_sexpr("Identifier", node->designator.base, indent + 2);
+    print_sexpr("Identifier", node->designator.base, NULL, indent + 2);
     print_sexpr_label("selectors", indent + 1);
     print_ast_nodes(node->designator.selectors, indent + 2);
     print_sexpr_close(indent);
     break;
   case AST_NODE_SELECTOR_FIELD:
-    print_sexpr("Field", node->selector_field.ident, indent);
+    print_sexpr("Field", node->selector_field.ident, node, indent);
     break;
   case AST_NODE_SELECTOR_INDEX:
-    print_sexpr_open("Index", NULL, indent);
+    print_sexpr_open("Index", NULL, node, indent);
     print_ast_nodes(node->selector_index.i, indent + 1);
     print_sexpr_close(indent);
     break;
   case AST_NODE_SELECTOR_APPLY:
-    print_sexpr_open("Apply", NULL, indent);
+    print_sexpr_open("Apply", NULL, node, indent);
     print_ast_nodes(node->selector_apply.args, indent + 1);
     print_sexpr_close(indent);
     break;
   case AST_NODE_SELECTOR_DEREF:
-    print_sexpr("Deref", NULL, indent);
+    print_sexpr("Deref", NULL, node, indent);
     break;
   case AST_NODE_QUALIDENT:
     if (node->qualident.prefix) {
       snprintf(buf, sizeof(buf), "%s.%s", node->qualident.prefix,
                node->qualident.ident);
-      print_sexpr("Identifier", buf, indent);
+      print_sexpr("Identifier", buf, node, indent);
     } else {
-      print_sexpr("Identifier", node->qualident.ident, indent);
+      print_sexpr("Identifier", node->qualident.ident, node, indent);
     }
     break;
   case AST_NODE_IDENTDEF:
     snprintf(buf, sizeof(buf), "Identifier%s",
              node->identdef.exported ? "*" : "");
-    print_sexpr(buf, node->identdef.ident, indent);
+    print_sexpr(buf, node->identdef.ident, node, indent);
     break;
   case AST_NODE_UNARY:
   case AST_NODE_BINARY:
-    print_sexpr_open(operator_name(node->binary.oper), NULL, indent);
+    print_sexpr_open(operator_name(node->binary.oper), NULL, node, indent);
     print_ast_node(node->binary.lhs, indent + 1);
     if (node->binary.rhs != NULL) {
       print_ast_node(node->binary.rhs, indent + 1);
@@ -629,23 +651,23 @@ void print_ast_node(ast_node *node, int indent) {
       snprintf(buf, sizeof(buf), "NIL");
       break;
     }
-    print_sexpr("Literal", buf, indent);
+    print_sexpr("Literal", buf, node, indent);
     break;
   case AST_NODE_SET:
-    print_sexpr_open("Set", NULL, indent);
+    print_sexpr_open("Set", NULL, node, indent);
     print_sexpr_label("elements", indent + 1);
     print_ast_nodes(node->set.elements, indent + 2);
     print_sexpr_close(indent);
     break;
   case AST_NODE_IF:
-    print_sexpr_open("If", NULL, indent);
+    print_sexpr_open("If", NULL, node, indent);
     print_ast_nodes(node->if_stmt.branches, indent + 1);
     print_sexpr_close(indent);
     break;
   case AST_NODE_IF_BRANCH:
     snprintf(buf, sizeof(buf), "%s",
              node->if_branch.condition == NULL ? "ElseBranch" : "IfBranch");
-    print_sexpr_open(buf, NULL, indent);
+    print_sexpr_open(buf, NULL, node, indent);
     if (node->if_branch.condition != NULL) {
       print_sexpr_label("condition", indent + 1);
       print_ast_node(node->if_branch.condition, indent + 2);
@@ -655,7 +677,7 @@ void print_ast_node(ast_node *node, int indent) {
     print_sexpr_close(indent);
     break;
   case AST_NODE_CASE:
-    print_sexpr_open("Case", NULL, indent);
+    print_sexpr_open("Case", NULL, node, indent);
     print_sexpr_label("expression", indent + 1);
     print_ast_node(node->case_stmt.expr, indent + 2);
     print_sexpr_label("cases", indent + 1);
@@ -663,7 +685,7 @@ void print_ast_node(ast_node *node, int indent) {
     print_sexpr_close(indent);
     break;
   case AST_NODE_CASE_BRANCH:
-    print_sexpr_open("CaseBranch", NULL, indent);
+    print_sexpr_open("CaseBranch", NULL, node, indent);
     print_sexpr_label("labels", indent + 1);
     print_ast_nodes(node->case_branch.labels, indent + 2);
     print_sexpr_label("body", indent + 1);
@@ -671,7 +693,8 @@ void print_ast_node(ast_node *node, int indent) {
     print_sexpr_close(indent);
     break;
   case AST_NODE_LOOP:
-    print_sexpr_open(node->loop_stmt.repeat ? "Repeat" : "Loop", NULL, indent);
+    print_sexpr_open(node->loop_stmt.repeat ? "Repeat" : "Loop", NULL, node,
+                     indent);
     if (node->loop_stmt.condition != NULL) {
       print_sexpr_label("condition", indent + 1);
       print_ast_node(node->loop_stmt.condition, indent + 2);
@@ -681,7 +704,7 @@ void print_ast_node(ast_node *node, int indent) {
     print_sexpr_close(indent);
     break;
   case AST_NODE_WITH:
-    print_sexpr_open("With", NULL, indent);
+    print_sexpr_open("With", NULL, node, indent);
     print_sexpr_label("variable", indent + 1);
     print_ast_node(node->with_stmt.variable, indent + 2);
     print_sexpr_label("type", indent + 1);
@@ -691,16 +714,14 @@ void print_ast_node(ast_node *node, int indent) {
     print_sexpr_close(indent);
     break;
   case AST_NODE_EXIT:
-    print_sexpr("Exit", NULL, indent);
+    print_sexpr("Exit", NULL, node, indent);
     break;
   case AST_NODE_RETURN:
-    print_sexpr_open("Return", NULL, indent);
+    print_sexpr_open("Return", NULL, node, indent);
     print_ast_node(node->return_stmt.value, indent + 1);
     print_sexpr_close(indent);
     break;
   }
-
-  // TODOO: print sema information
 }
 
 ast_node *make_binary(ast_node *left, ast_operator_kind oper, ast_node *right) {
@@ -742,7 +763,7 @@ ast_node *make_literal(token token) {
     node->literal.kind = AST_LITERAL_NIL;
     break;
   default:
-    parse_error("token is no literal");
+    parser_diagnostic(DIAGNOSTIC_ERROR, "token is no literal");
     ast_node_free(node);
     node = NULL;
     break;
@@ -832,6 +853,14 @@ void parse_sequence(ast_nodes *nodes, ast_node *(*parse_node)(),
   }
 }
 
+ast_node *wrap_formal_parameters() {
+  // NOTE: wrap in type node so analyzer can use it more easily
+  ast_node *type = ast_node_init(AST_NODE_TYPE);
+  type->type.kind = AST_TYPE_PROCEDURE;
+  type->type.procedure = parse_formal_parameters();
+  return type;
+}
+
 // parser functions
 
 ast_nodes parse_files(strings *filenames) {
@@ -871,7 +900,7 @@ ast_node *parse_module() {
   expect(TOKEN_END);
   name *ident = expect(TOKEN_IDENT).value.name;
   if (strcmp(node->module.ident, ident) != 0) {
-    parse_error("module name does not match");
+    parser_diagnostic(DIAGNOSTIC_ERROR, "module name does not match");
   }
   expect(TOKEN_DOT);
   expect(TOKEN_EOF);
@@ -965,15 +994,14 @@ ast_node *parse_formal_type(bool accept_procedure) {
     break;
   case TOKEN_PROCEDURE:
     if (!accept_procedure) {
-      parse_error("procedure type not allowed here");
+      parser_diagnostic(DIAGNOSTIC_ERROR, "procedure type not allowed here");
     }
     expect(TOKEN_PROCEDURE);
     node->type.kind = AST_TYPE_PROCEDURE;
-    // NOTE: formal parameters aren't optional as in language spec
     node->type.procedure = parse_formal_parameters();
     break;
   default:
-    parse_error("expected formal type");
+    parser_diagnostic(DIAGNOSTIC_ERROR, "expected formal type");
     ast_node_free(node);
     node = NULL;
     break;
@@ -1014,6 +1042,7 @@ void parse_fp_section(ast_nodes *formal_parameters) {
 }
 
 ast_node *parse_formal_parameters() {
+  // NOTE: formal parameters aren't optional as in language spec
   ast_node *node = ast_node_init(AST_NODE_FORMAL_PARAMETERS);
   node->formal_parameters.parameters = (ast_nodes){0};
   // '('
@@ -1043,8 +1072,8 @@ ast_node *parse_formal_parameters() {
 void parse_procedure_declaration(ast_nodes *nodes) {
   // PROCEDURE
   if (!match(TOKEN_PROCEDURE)) {
-    parse_error("expected PROCEDURE but got %s",
-                token_kind_str(peek().kind, true));
+    parser_diagnostic(DIAGNOSTIC_ERROR, "expected PROCEDURE but got %s",
+                      token_kind_str(peek().kind, true));
     return; // NOTE: consume nothing, otherwise recursing would never end
   }
   ast_node *node = ast_node_init(AST_NODE_DECLARATION);
@@ -1053,9 +1082,7 @@ void parse_procedure_declaration(ast_nodes *nodes) {
     // ident
     node->declaration.identdef = parse_identdef();
     // FormalParameters
-    node->declaration.procedure_forward_declaration =
-        parse_formal_parameters(); // NOTE: formal parameters aren't optional as
-                                   // in language spec
+    node->declaration.procedure_forward_declaration = wrap_formal_parameters();
   } else {
     node->declaration.kind = AST_DECLARATION_PROCEDURE;
     // ['*']
@@ -1064,8 +1091,7 @@ void parse_procedure_declaration(ast_nodes *nodes) {
     node->declaration.identdef = parse_identdef();
     // FormalParameters
     node->declaration.procedure_declaration.formal_parameters =
-        parse_formal_parameters(); // NOTE: formal parameters aren't optional as
-                                   // in language spec
+        wrap_formal_parameters();
     // ';'
     expect(TOKEN_SEMICOLON);
     // DeclarationSequence
@@ -1081,7 +1107,7 @@ void parse_procedure_declaration(ast_nodes *nodes) {
     expect(TOKEN_END);
     name *ident = expect(TOKEN_IDENT).value.name;
     if (strcmp(node->declaration.identdef->identdef.ident, ident) != 0) {
-      parse_error("procedure name does not match");
+      parser_diagnostic(DIAGNOSTIC_ERROR, "procedure name does not match");
     }
   }
   da_append(nodes, node);
@@ -1152,6 +1178,7 @@ ast_nodes parse_stmt_sequence() {
 }
 
 void parse_field_list(ast_nodes *fields) {
+  // NOTE: field list aren't optional as in language spec
   size_t start_idx = fields->len;
   // identdef {',' identdef}
   set_sync_set(1, TOKEN_COLON);
@@ -1200,8 +1227,7 @@ ast_node *parse_type() {
       expect(TOKEN_RPAREN);
     }
     // FieldList
-    parse_field_list(&node->type.record.fields); // NOTE: field list aren't
-                                                 // optional as in language spec
+    parse_field_list(&node->type.record.fields);
     // {';' FieldList}
     while (match(TOKEN_SEMICOLON)) {
       parse_field_list(&node->type.record.fields);
@@ -1219,11 +1245,10 @@ ast_node *parse_type() {
   case TOKEN_PROCEDURE:
     expect(TOKEN_PROCEDURE);
     node->type.kind = AST_TYPE_PROCEDURE;
-    // NOTE: formal parameters aren't optional as in language spec
     node->type.procedure = parse_formal_parameters();
     break;
   default:
-    parse_error("type expected");
+    parser_diagnostic(DIAGNOSTIC_ERROR, "type expected");
     ast_node_free(node);
     node = NULL;
     break;
@@ -1264,7 +1289,7 @@ ast_node *parse_stmt() {
   case TOKEN_RETURN:
     return parse_return_stmt();
   default:
-    parse_error("statement expected");
+    parser_diagnostic(DIAGNOSTIC_ERROR, "statement expected");
   }
   return NULL;
 }
@@ -1595,7 +1620,7 @@ ast_node *parse_factor() {
   } else if (match(TOKEN_TILDE)) {
     node = make_unary(AST_OPERATOR_NEG, parse_factor());
   } else {
-    parse_error("factor expected");
+    parser_diagnostic(DIAGNOSTIC_ERROR, "factor expected");
   }
   return node;
 }

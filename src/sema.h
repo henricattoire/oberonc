@@ -30,6 +30,8 @@ void analyzer_free();
 
 void sort_modules(ast_nodes *modules);
 
+bool is_equal_type(type *a, type *b);
+
 // semantic analyzer functions
 
 void analyze_modules(ast_nodes *modules);

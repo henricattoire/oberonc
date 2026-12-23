@@ -4,6 +4,7 @@
 #include "diagnostic.h"
 #include <assert.h>
 #include <ctype.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -477,12 +478,18 @@ void lexer_free() {
   lexer.keyword_table = NULL;
 }
 
-void lexer_error(const char *msg) {
+void lexer_diagnostic(diagnostic_kind kind, const char *fmt, ...) {
   if (!lexer.panic) {
+    char msg[512];
+    // format message
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(msg, sizeof(msg), fmt, args);
+    va_end(args);
+
     add_diagnostic(msg, get_current_filename(), get_current_line(),
-                   get_current_column(), DIAGNOSTIC_ERROR,
-                   DIAGNOSTIC_STAGE_LEXER);
-    lexer.panic = true;
+                   get_current_column(), kind, DIAGNOSTIC_STAGE_LEXER);
+    lexer.panic = kind == DIAGNOSTIC_ERROR;
   }
 }
 
@@ -525,7 +532,7 @@ int fail(int state) {
     start = 22;
     break;
   default:
-    lexer_error("unknown token");
+    lexer_diagnostic(DIAGNOSTIC_ERROR, "unknown token");
     break;
   }
   return start;
@@ -614,7 +621,7 @@ token next_token() {
         free(lexeme);
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("identifier too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "identifier too long");
       }
       break;
     case 3:
@@ -656,7 +663,7 @@ token next_token() {
         token.value.integer = get_integer(10);
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("number too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "number too long");
       }
       break;
     case 5:
@@ -674,7 +681,7 @@ token next_token() {
         state = fail(state);
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("hex number too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "hex number too long");
       }
       break;
     case 6:
@@ -691,7 +698,7 @@ token next_token() {
         token.value.real = get_real();
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("real number too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "real number too long");
       }
       break;
     case 7:
@@ -706,7 +713,7 @@ token next_token() {
         state = fail(state);
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("real number too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "real number too long");
       }
       break;
     case 8:
@@ -718,7 +725,7 @@ token next_token() {
         state = fail(state);
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("real number too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "real number too long");
       }
       break;
     case 9:
@@ -732,7 +739,7 @@ token next_token() {
         token.value.real = get_real();
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("real number too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "real number too long");
       }
       break;
     case 10:
@@ -826,7 +833,7 @@ token next_token() {
       c = next_char();
       if (c == SENTINAL) {
         bp.eof = true;
-        lexer_error("unclosed comment");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "unclosed comment");
       } else if (c == '*') {
         state = 21;
       } else {
@@ -878,7 +885,7 @@ token next_token() {
       c = next_char();
       if (c == SENTINAL) {
         bp.eof = true;
-        lexer_error("unclosed string");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "unclosed string");
       } else if (c == '"') {
         token.kind = TOKEN_STRING;
         char *lexeme = get_lexeme();
@@ -893,7 +900,7 @@ token next_token() {
         lexeme_size += 1;
       }
       if (lexeme_size >= BUFFER_SIZE) {
-        lexer_error("string too long");
+        lexer_diagnostic(DIAGNOSTIC_ERROR, "string too long");
       }
       break;
     }

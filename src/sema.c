@@ -100,57 +100,6 @@ void scope_push() {
   analyzer.current_scope = scp;
 }
 
-forward_ref *add_forward_ref(forward_ref_kind kind, ast_node *node) {
-  assert(analyzer.current_scope != NULL);
-  forward_ref *ref = (forward_ref *)malloc(sizeof(forward_ref));
-  ref->kind = kind;
-  ref->depth = analyzer.current_scope->depth;
-  ref->node = node;
-  da_append(&analyzer.pending_forward_refs, ref);
-  return ref;
-}
-
-void resolve_pending_forward_refs(bool only_pointers) {
-  assert(analyzer.current_scope != NULL);
-  forward_refs *refs = &analyzer.pending_forward_refs;
-  size_t j = 0;
-  for (size_t i = 0; i < refs->len; i++) {
-    forward_ref *ref = refs->data[i];
-    if (ref->depth != analyzer.current_scope->depth) {
-      refs->data[j++] = ref;
-      continue;
-    }
-    if (only_pointers && ref->kind != FORWARD_REF_POINTER) {
-      refs->data[j++] = ref;
-      continue;
-    }
-    symbol *sym = NULL;
-    switch (ref->kind) {
-    case FORWARD_REF_POINTER:
-      sym = lookup_current_scope(ref->pointer.name);
-      if (sym == NULL || sym->kind != SYMBOL_TYPE) {
-        analyzer_diagnostic(
-            DIAGNOSTIC_ERROR, ref->node,
-            "pointer forward reference must be declared in same scope");
-      } else {
-        ref->pointer.type->pointer.type = type_use(sym->type);
-      }
-      break;
-    case FORWARD_REF_PROCEDURE:
-      sym = ref->procedure;
-      if (!sym->procedure.declared) {
-        analyzer_diagnostic(
-            DIAGNOSTIC_ERROR, ref->node,
-            "procedure forward reference must be declared in same scope");
-      }
-      break;
-    }
-    free(ref);
-  }
-  refs->len = j;
-  analyzer.panic = false;
-}
-
 void scope_pop() {
   if (analyzer.current_scope != NULL) {
     scope *scp = analyzer.current_scope;
@@ -230,6 +179,9 @@ void analyzer_free() {
   analyzer.current_procedure = NULL;
   analyzer.current_procedure_has_return = false;
   analyzer.inside_loop = false;
+  for (size_t i = 0; i < analyzer.pending_forward_refs.len; i++) {
+    free(analyzer.pending_forward_refs.data[i]);
+  }
   if (analyzer.pending_forward_refs.data) {
     free(analyzer.pending_forward_refs.data);
   }
@@ -332,6 +284,22 @@ symbol *declare(name *ident, symbol_kind kind) {
   return sym;
 }
 
+void declare_parameters(ast_node *parameters, type *t) {
+  for (size_t i = 0; i < parameters->formal_parameters.parameters.len; i++) {
+    ast_node *parameter = parameters->formal_parameters.parameters.data[i];
+    if (lookup_current_scope(parameter->formal_parameter.ident) != NULL) {
+      analyzer_diagnostic(DIAGNOSTIC_ERROR, parameter,
+                          "duplicate parameter '%s'",
+                          parameter->formal_parameter.ident);
+      continue;
+    }
+    symbol *param =
+        declare(parameter->formal_parameter.ident, SYMBOL_PARAMETER);
+    param->type = type_use(t->procedure.args.data[i]);
+    param->parameter.variable = parameter->formal_parameter.variable;
+  }
+}
+
 void export_symbol(symbol *symbol) {
   assert(symbol != NULL && analyzer.current_module != NULL);
   hashmap_string_insert(analyzer.current_module->exported_symbol_table,
@@ -406,6 +374,57 @@ void sort_modules(ast_nodes *modules) {
   }
 }
 
+forward_ref *add_forward_ref(forward_ref_kind kind, ast_node *node) {
+  assert(analyzer.current_scope != NULL);
+  forward_ref *ref = (forward_ref *)malloc(sizeof(forward_ref));
+  ref->kind = kind;
+  ref->depth = analyzer.current_scope->depth;
+  ref->node = node;
+  da_append(&analyzer.pending_forward_refs, ref);
+  return ref;
+}
+
+void resolve_pending_forward_refs(bool only_pointers) {
+  assert(analyzer.current_scope != NULL);
+  forward_refs *refs = &analyzer.pending_forward_refs;
+  size_t j = 0;
+  for (size_t i = 0; i < refs->len; i++) {
+    forward_ref *ref = refs->data[i];
+    if (ref->depth != analyzer.current_scope->depth) {
+      refs->data[j++] = ref;
+      continue;
+    }
+    if (only_pointers && ref->kind != FORWARD_REF_POINTER) {
+      refs->data[j++] = ref;
+      continue;
+    }
+    symbol *sym = NULL;
+    switch (ref->kind) {
+    case FORWARD_REF_POINTER:
+      sym = lookup_current_scope(ref->pointer.name);
+      if (sym == NULL || sym->kind != SYMBOL_TYPE) {
+        analyzer_diagnostic(
+            DIAGNOSTIC_ERROR, ref->node,
+            "pointer forward reference must be declared in same scope");
+      } else {
+        ref->pointer.type->pointer.type = type_use(sym->type);
+      }
+      break;
+    case FORWARD_REF_PROCEDURE:
+      sym = ref->procedure;
+      if (!sym->procedure.declared) {
+        analyzer_diagnostic(
+            DIAGNOSTIC_ERROR, ref->node,
+            "procedure forward reference must be declared in same scope");
+      }
+      break;
+    }
+    free(ref);
+  }
+  refs->len = j;
+  analyzer.panic = false;
+}
+
 bool completes_forward_declaration_procedure(symbol *s, ast_node *n) {
   return s->kind == SYMBOL_PROCEDURE && !s->procedure.declared &&
          n->kind == AST_NODE_DECLARATION &&
@@ -436,7 +455,7 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       return NULL;
     }
     if (sym != NULL) {
-      result = sym->type;
+      result = type_use(sym->type);
     }
     break;
   }
@@ -497,7 +516,7 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     }
     break;
   }
-  case AST_TYPE_POINTER:
+  case AST_TYPE_POINTER: {
     result = type_init(TYPE_POINTER);
     result->pointer.type = get_type(node->type.pointer, true);
     if (result->pointer.type == NULL) {
@@ -514,18 +533,27 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       ref->pointer.name = node->type.pointer->type.qualident->qualident.ident;
     }
     break;
-  case AST_TYPE_PROCEDURE:
-    // TODOO: implement
+  }
+  case AST_TYPE_PROCEDURE: {
+    result = type_init(TYPE_PROCEDURE);
+    result->procedure.args = (types){0};
+    result->procedure.is_variable = (bools){0};
+    ast_nodes *parameters = &node->type.procedure->formal_parameters.parameters;
+    for (size_t i = 0; i < parameters->len; i++) {
+      ast_node *parameter = parameters->data[i];
+      da_append(&result->procedure.args,
+                get_type(parameter->formal_parameter.type, false));
+      da_append(&result->procedure.is_variable,
+                parameter->formal_parameter.variable);
+    }
+    result->procedure.return_type =
+        get_type(node->type.procedure->formal_parameters.return_type, false);
     break;
+  }
   default:
     break;
   }
-  return type_use(result);
-}
-
-type *get_procedure_type(ast_node *node) {
-  // TODOO: implement
-  return NULL;
+  return result;
 }
 
 name *maybe_get_field(ast_nodes selectors, size_t i) {
@@ -620,6 +648,19 @@ bool is_dynamic_type(ast_node *v) {
   return false;
 }
 
+bool is_open_array(type *t) {
+  return t != NULL && t->kind == TYPE_ARRAY && t->array.size == -1;
+}
+
+bool is_equal_parameter_type(type *a, type *b) {
+  // NOTE: open arrays of equal type are considered equal when comparing
+  //       procedures
+  if (is_open_array(a) && is_open_array(b)) {
+    return is_equal_parameter_type(a->array.type, b->array.type);
+  }
+  return is_equal_type(a, b);
+}
+
 bool is_equal_type(type *a, type *b) {
   if (a == NULL || b == NULL) {
     return false;
@@ -648,8 +689,8 @@ bool is_equal_type(type *a, type *b) {
     assert(a->procedure.args.len == a->procedure.is_variable.len);
     assert(b->procedure.args.len == b->procedure.is_variable.len);
     for (size_t i = 0; i < a->procedure.args.len; i++) {
-      if (!is_equal_type(a->procedure.args.data[i],
-                         b->procedure.args.data[i])) {
+      if (!is_equal_parameter_type(a->procedure.args.data[i],
+                                   b->procedure.args.data[i])) {
         return false;
       }
       if (a->procedure.is_variable.data[i] !=
@@ -657,7 +698,11 @@ bool is_equal_type(type *a, type *b) {
         return false;
       }
     }
-    return is_equal_type(a->procedure.return_type, b->procedure.return_type);
+    if (a->procedure.return_type == NULL && b->procedure.return_type == NULL) {
+      return true;
+    } else {
+      return is_equal_type(a->procedure.return_type, b->procedure.return_type);
+    }
   default:
     break;
   }
@@ -719,8 +764,10 @@ bool is_parameter_compatible(type *formal, type *actual, bool var) {
   if (formal == actual) {
     return true;
   }
-  if (formal->kind == TYPE_ARRAY) {
-    return actual->kind == TYPE_ARRAY &&
+  if (is_open_array(formal)) {
+    // NOTE: string is an array of CHAR but can't be passed by reference
+    return (actual->kind == TYPE_ARRAY ||
+            (actual->kind == TYPE_STRING && !var)) &&
            is_equal_type(formal->array.type, actual->array.type);
   }
   if (var) {
@@ -976,6 +1023,11 @@ void analyze_declaration(ast_node *node) {
   case AST_DECLARATION_TYPE: {
     sym = declare(name, SYMBOL_TYPE);
     sym->type = get_type(node->declaration.type_declaration, false);
+    // NOTE: an alias (e.g., T = INTEGER) shares its type, so it keeps its name
+    if (sym->type != NULL &&
+        node->declaration.type_declaration->type.kind != AST_TYPE_QUALIDENT) {
+      sym->type->name = name;
+    }
     break;
   }
   case AST_DECLARATION_VAR: {
@@ -984,8 +1036,9 @@ void analyze_declaration(ast_node *node) {
     break;
   }
   case AST_DECLARATION_PROCEDURE: {
-    type *t = get_procedure_type(
-        node->declaration.procedure_declaration.formal_parameters);
+    ast_node *signature =
+        node->declaration.procedure_declaration.formal_parameters;
+    type *t = get_type(signature, false);
     if (sym == NULL) {
       sym = declare(name, SYMBOL_PROCEDURE);
       sym->type = type_use(t);
@@ -997,19 +1050,32 @@ void analyze_declaration(ast_node *node) {
     sym->procedure.declared = true;
     sym->procedure.assignable =
         node->declaration.procedure_declaration.assignable;
-    resolve_pending_forward_refs(
-        true); // NOTE: procedure might use pointer types of enclosing type
+    // NOTE: procedure might use pointer types of enclosing scope
+    resolve_pending_forward_refs(true);
     scope_push();
+    declare_parameters(signature->type.procedure, t);
     ast_nodes declarations =
         node->declaration.procedure_declaration.declarations;
     for (size_t i = 0; i < declarations.len; i++) {
       analyze_declaration(declarations.data[i]);
     }
     resolve_pending_forward_refs(false);
+    symbol *enclosing = analyzer.current_procedure;
+    bool enclosing_has_return = analyzer.current_procedure_has_return;
+    analyzer.current_procedure = sym;
+    analyzer.current_procedure_has_return = false;
     ast_nodes body = node->declaration.procedure_declaration.body;
     for (size_t i = 0; i < body.len; i++) {
       analyze_stmt(body.data[i]);
     }
+    if (!analyzer.current_procedure_has_return &&
+        t->procedure.return_type != NULL) {
+      analyzer_diagnostic(DIAGNOSTIC_WARNING, node,
+                          "function procedure has no return statements");
+    }
+    analyzer.current_procedure = enclosing;
+    analyzer.current_procedure_has_return = enclosing_has_return;
+    type_free(t);
     scope_pop();
     break;
   }
@@ -1017,8 +1083,7 @@ void analyze_declaration(ast_node *node) {
     sym = declare(name, SYMBOL_PROCEDURE);
     sym->procedure.declared = false;
     sym->procedure.assignable = false;
-    sym->type = type_use(
-        get_procedure_type(node->declaration.procedure_forward_declaration));
+    sym->type = get_type(node->declaration.procedure_forward_declaration, true);
     forward_ref *ref = add_forward_ref(FORWARD_REF_PROCEDURE, node);
     ref->procedure = sym;
     break;
