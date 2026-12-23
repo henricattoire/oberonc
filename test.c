@@ -1,4 +1,3 @@
-#include <stdarg.h>
 #define _GNU_SOURCE
 #include "containers.h"
 #include "diagnostic.h"
@@ -6,6 +5,7 @@
 #include "lexer.h"
 #include "parser.h"
 #include "sema.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 

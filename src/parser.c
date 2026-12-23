@@ -733,7 +733,7 @@ ast_node *make_binary(ast_node *left, ast_operator_kind oper, ast_node *right) {
 }
 
 ast_node *make_unary(ast_operator_kind oper, ast_node *left) {
-  ast_node *n = ast_node_init(AST_NODE_BINARY);
+  ast_node *n = ast_node_init(AST_NODE_UNARY);
   n->binary.lhs = left;
   n->binary.oper = oper;
   n->binary.rhs = NULL;

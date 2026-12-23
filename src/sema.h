@@ -23,6 +23,8 @@ symbol *lookup_global_scope(name *ident);
 symbol *lookup_module_scope(name *prefix, name *ident);
 symbol *declare(name *ident, symbol_kind kind);
 
+bool evaluate_constant(ast_node *expr, constant *value);
+
 void export_symbol(symbol *symbol);
 
 void analyzer_init();

@@ -97,6 +97,8 @@ type *type_use(type *type);
 void type_free(type *type);
 
 typedef enum {
+  CONSTANT_INVALID,
+  CONSTANT_BOOLEAN,
   CONSTANT_INTEGER,
   CONSTANT_REAL,
   CONSTANT_CHAR,

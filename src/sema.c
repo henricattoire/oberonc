@@ -136,6 +136,13 @@ void declare_basic_type(const char *str, type_kind kind) {
   sym->type = type_init(kind);
 }
 
+void declare_boolean_constant(const char *str, bool value) {
+  symbol *sym = declare(name_table_find(str), SYMBOL_CONSTANT);
+  sym->type = type_init(TYPE_BOOLEAN);
+  sym->constant.kind = CONSTANT_BOOLEAN;
+  sym->constant.value.boolean = value;
+}
+
 void analyzer_init() {
   assert(analyzer.global_scope == NULL && analyzer.current_scope == NULL);
   // modules
@@ -154,7 +161,8 @@ void analyzer_init() {
   declare_basic_type("LONGREAL", TYPE_LONGREAL);
   declare_basic_type("SET", TYPE_SET);
   // constants
-  // TODOO: implement
+  declare_boolean_constant("TRUE", true);
+  declare_boolean_constant("FALSE", false);
   // procedures
   // TODOO: implement
   // add precompiled modules
@@ -431,9 +439,302 @@ bool completes_forward_declaration_procedure(symbol *s, ast_node *n) {
          n->declaration.kind == AST_DECLARATION_PROCEDURE;
 }
 
-bool evaluate_constant(ast_node *expr, constant *value) {
-  // TODOO: implement
+bool evaluate_literal(ast_node *node, constant *value) {
+  switch (node->literal.kind) {
+  case AST_LITERAL_INTEGER:
+    value->kind = CONSTANT_INTEGER;
+    value->value.integer = node->literal.value.integer;
+    return true;
+    break;
+  case AST_LITERAL_REAL:
+    value->kind = CONSTANT_REAL;
+    value->value.real = node->literal.value.real;
+    return true;
+    break;
+  case AST_LITERAL_CHAR:
+    value->kind = CONSTANT_CHAR;
+    value->value.character = node->literal.value.character;
+    return true;
+    break;
+  case AST_LITERAL_STRING:
+    value->kind = CONSTANT_STRING;
+    // NOTE: pointer copy is enough as long as AST node stays alive
+    value->value.string = node->literal.value.string;
+    return true;
+    break;
+  case AST_LITERAL_NIL:
+    // N/A
+    return false;
+    break;
+  }
   return false;
+}
+
+int64_t to_int64(constant *c) {
+  int64_t res = 0;
+  switch (c->kind) {
+  case CONSTANT_CHAR:
+    res = (unsigned char)c->value.character;
+    break;
+  case CONSTANT_INTEGER:
+    res = c->value.integer;
+    break;
+  default:
+    assert(false);
+    break;
+  }
+  return res;
+}
+
+double to_double(constant *c) {
+  if (c->kind == CONSTANT_INTEGER) {
+    return (double)c->value.integer;
+  } else {
+    return c->value.real;
+  }
+}
+
+int compare_constants(constant *lhs, constant *rhs) {
+  // NOTE: returns a negative value, 0, or a positive value to indicate whether
+  //       the first constant is less than, equal to, or greater than the second
+  //       constant; for set and boolean comparison is only used for # and =
+  if (lhs->kind == CONSTANT_STRING) {
+    return strcmp(lhs->value.string, rhs->value.string);
+  } else if (lhs->kind == CONSTANT_SET) {
+    return lhs->value.set != rhs->value.set;
+  } else if (lhs->kind == CONSTANT_BOOLEAN) {
+    return lhs->value.boolean != rhs->value.boolean;
+  } else if (lhs->kind == CONSTANT_REAL || rhs->kind == CONSTANT_REAL) {
+    double l = to_double(lhs), r = to_double(rhs);
+    return (l > r) - (l < r);
+  } else {
+    int64_t l = to_int64(lhs), r = to_int64(rhs);
+    return (l > r) - (l < r);
+  }
+}
+
+bool is_set_element(constant *c) {
+  return c->kind == CONSTANT_INTEGER && 0 <= c->value.integer &&
+         c->value.integer < 64;
+}
+
+bool evaluate_oper(constant *lhs, ast_operator_kind oper, constant *rhs,
+                   constant *result) {
+  switch (oper) {
+  case AST_OPERATOR_NEG:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = !lhs->value.boolean;
+    return true;
+  case AST_OPERATOR_OR:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = lhs->value.boolean || rhs->value.boolean;
+    return true;
+  case AST_OPERATOR_AND:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = lhs->value.boolean && rhs->value.boolean;
+    return true;
+    break;
+  case AST_OPERATOR_MIN:
+    if (rhs == NULL) {
+      if (lhs->kind == CONSTANT_SET) {
+        result->kind = CONSTANT_SET;
+        result->value.set = ~lhs->value.set;
+      } else if (lhs->kind == CONSTANT_INTEGER) {
+        result->kind = CONSTANT_INTEGER;
+        result->value.integer = -lhs->value.integer;
+      } else if (lhs->kind == CONSTANT_REAL) {
+        result->kind = CONSTANT_REAL;
+        result->value.real = -lhs->value.real;
+      }
+    } else {
+      if (lhs->kind == CONSTANT_SET) {
+        result->kind = CONSTANT_SET;
+        result->value.set = lhs->value.set & ~rhs->value.set;
+      } else if (lhs->kind == CONSTANT_INTEGER &&
+                 rhs->kind == CONSTANT_INTEGER) {
+        result->kind = CONSTANT_INTEGER;
+        // FIXME: overflows
+        result->value.integer = lhs->value.integer - rhs->value.integer;
+      } else if (lhs->kind == CONSTANT_REAL || rhs->kind == CONSTANT_REAL) {
+        result->kind = CONSTANT_REAL;
+        result->value.real = to_double(lhs) - to_double(rhs);
+      }
+    }
+    return true;
+    break;
+  case AST_OPERATOR_PLUS:
+    if (lhs->kind == CONSTANT_SET) {
+      result->kind = CONSTANT_SET;
+      result->value.set = lhs->value.set | rhs->value.set;
+    } else if (lhs->kind == CONSTANT_INTEGER && rhs->kind == CONSTANT_INTEGER) {
+      result->kind = CONSTANT_INTEGER;
+      result->value.integer = lhs->value.integer + rhs->value.integer;
+    } else if (lhs->kind == CONSTANT_REAL || rhs->kind == CONSTANT_REAL) {
+      result->kind = CONSTANT_REAL;
+      result->value.real = to_double(lhs) + to_double(rhs);
+    }
+    return true;
+  case AST_OPERATOR_MUL:
+    if (lhs->kind == CONSTANT_SET) {
+      result->kind = CONSTANT_SET;
+      result->value.set = lhs->value.set & rhs->value.set;
+    } else if (lhs->kind == CONSTANT_INTEGER && rhs->kind == CONSTANT_INTEGER) {
+      result->kind = CONSTANT_INTEGER;
+      result->value.integer = lhs->value.integer * rhs->value.integer;
+    } else if (lhs->kind == CONSTANT_REAL || rhs->kind == CONSTANT_REAL) {
+      result->kind = CONSTANT_REAL;
+      result->value.real = to_double(lhs) * to_double(rhs);
+    }
+    return true;
+  case AST_OPERATOR_DIV:
+    if (lhs->kind == CONSTANT_SET) {
+      result->kind = CONSTANT_SET;
+      result->value.set = lhs->value.set ^ rhs->value.set;
+    } else {
+      if (to_double(rhs) == 0.0) {
+        return false;
+      }
+      result->kind = CONSTANT_REAL;
+      result->value.real = to_double(lhs) / to_double(rhs);
+    }
+    return true;
+    break;
+  case AST_OPERATOR_INT_DIV:
+    if (rhs->value.integer == 0) {
+      return false;
+    }
+    result->kind = CONSTANT_INTEGER;
+    result->value.integer = lhs->value.integer / rhs->value.integer;
+    return true;
+    break;
+  case AST_OPERATOR_MOD:
+    if (rhs->value.integer == 0) {
+      return false;
+    }
+    result->kind = CONSTANT_INTEGER;
+    // NOTE: oberonc mod behaves differently than C mod
+    result->value.integer = lhs->value.integer % rhs->value.integer;
+    return true;
+    break;
+  case AST_OPERATOR_EQ:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = compare_constants(lhs, rhs) == 0;
+    return true;
+  case AST_OPERATOR_NEQ:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = compare_constants(lhs, rhs) != 0;
+    return true;
+  case AST_OPERATOR_LT:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = compare_constants(lhs, rhs) < 0;
+    return true;
+  case AST_OPERATOR_LE:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = compare_constants(lhs, rhs) <= 0;
+    return true;
+  case AST_OPERATOR_GT:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = compare_constants(lhs, rhs) > 0;
+    return true;
+  case AST_OPERATOR_GE:
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = compare_constants(lhs, rhs) >= 0;
+    return true;
+  case AST_OPERATOR_IN:
+    if (!is_set_element(lhs)) {
+      return false;
+    }
+    result->kind = CONSTANT_BOOLEAN;
+    result->value.boolean = (rhs->value.set >> lhs->value.integer) & 1;
+    return true;
+  case AST_OPERATOR_IS:
+  case AST_OPERATOR_RANGE:
+    // N/A
+    break;
+  default:
+    break;
+  }
+  return false;
+}
+
+bool is_range(ast_node *node) {
+  return node->kind == AST_NODE_BINARY &&
+         node->binary.oper == AST_OPERATOR_RANGE;
+}
+
+bool evaluate_set(ast_node *node, constant *value) {
+  uint64_t set = 0;
+  for (size_t i = 0; i < node->set.elements.len; i++) {
+    ast_node *element = node->set.elements.data[i];
+    constant lo = {0}, hi = {0};
+    if (is_range(element)) {
+      if (!evaluate_constant(element->binary.lhs, &lo) ||
+          !evaluate_constant(element->binary.rhs, &hi)) {
+        return false;
+      }
+    } else {
+      if (!evaluate_constant(element, &lo)) {
+        return false;
+      }
+      hi = lo;
+    }
+    if (!is_set_element(&lo) || !is_set_element(&hi)) {
+      return false;
+    }
+    for (int64_t j = lo.value.integer; j <= hi.value.integer; j++) {
+      set |= (uint64_t)1 << j;
+    }
+  }
+  value->kind = CONSTANT_SET;
+  value->value.set = set;
+  return true;
+}
+
+bool evaluate_constant(ast_node *expr, constant *value) {
+  if (expr->sema.type == NULL) {
+    return false;
+  }
+  switch (expr->kind) {
+  case AST_NODE_LITERAL:
+    return evaluate_literal(expr, value);
+    break;
+  case AST_NODE_DESIGNATOR: {
+    symbol *sym = expr->sema.symbol;
+    // TODOO: allow MIN() and MAX() predefined procedures
+    if (sym == NULL || sym->kind != SYMBOL_CONSTANT ||
+        sym->constant.kind == CONSTANT_INVALID) {
+      return false;
+    }
+    value->kind = sym->constant.kind;
+    value->value = sym->constant.value;
+    return true;
+    break;
+  }
+  case AST_NODE_UNARY: {
+    constant lhs = {0};
+    return evaluate_constant(expr->binary.lhs, &lhs) &&
+           evaluate_oper(&lhs, expr->binary.oper, NULL, value);
+    break;
+  }
+  case AST_NODE_BINARY: {
+    constant lhs = {0}, rhs = {0};
+    return evaluate_constant(expr->binary.lhs, &lhs) &&
+           evaluate_constant(expr->binary.rhs, &rhs) &&
+           evaluate_oper(&lhs, expr->binary.oper, &rhs, value);
+    break;
+  }
+  case AST_NODE_SET:
+    return evaluate_set(expr, value);
+    break;
+  default:
+    break;
+  }
+  return false;
+}
+
+bool evaluate_constant_expr(ast_node *expr, constant *value) {
+  analyze_expr(expr);
+  return evaluate_constant(expr, value);
 }
 
 type *get_type(ast_node *node, bool forward_ref_allowed) {
@@ -466,11 +767,11 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     type *current = result;
     for (size_t i = 0; i < node->type.array.sizes.len; i++) {
       ast_node *expr = node->type.array.sizes.data[i];
-      constant c;
-      analyze_expr(expr);
-      if (!evaluate_constant(expr, &c) || c.kind != CONSTANT_INTEGER) {
+      constant c = {0};
+      if (!evaluate_constant_expr(expr, &c) || c.kind != CONSTANT_INTEGER ||
+          c.value.integer <= 0) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, expr,
-                            "array size must be a constant integer");
+                            "array size must be a constant positive integer");
         type_free(result);
         return NULL;
       }
@@ -781,11 +1082,6 @@ bool is_parameter_compatible(type *formal, type *actual, bool var) {
   }
 }
 
-bool is_range(ast_node *node) {
-  return node->kind == AST_NODE_BINARY &&
-         node->binary.oper == AST_OPERATOR_RANGE;
-}
-
 bool is_constant_of_type(constant *c, type *t) {
   bool res = false;
   switch (c->kind) {
@@ -796,22 +1092,6 @@ bool is_constant_of_type(constant *c, type *t) {
     res = TYPE_SHORTINT <= t->kind && t->kind <= TYPE_LONGINT;
     break;
   default:
-    break;
-  }
-  return res;
-}
-
-int64_t to_int64(constant *c) {
-  int64_t res = 0;
-  switch (c->kind) {
-  case CONSTANT_CHAR:
-    res = c->value.character;
-    break;
-  case CONSTANT_INTEGER:
-    res = c->value.integer;
-    break;
-  default:
-    assert(false);
     break;
   }
   return res;
@@ -1011,9 +1291,9 @@ void analyze_declaration(ast_node *node) {
   switch (node->declaration.kind) {
   case AST_DECLARATION_CONST: {
     sym = declare(name, SYMBOL_CONSTANT);
+    sym->constant = (constant){0};
     ast_node *expr = node->declaration.const_declaration;
-    analyze_expr(expr);
-    if (!evaluate_constant(expr, &sym->constant)) {
+    if (!evaluate_constant_expr(expr, &sym->constant)) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, expr,
                           "constant expression expected");
     }
@@ -1097,6 +1377,7 @@ void analyze_declaration(ast_node *node) {
     }
   }
   node->sema.symbol = symbol_use(sym);
+  node->sema.type = type_use(sym->type);
   analyzer.panic = false;
 }
 
@@ -1163,20 +1444,20 @@ void analyze_case_branch(ast_node *node, type *expected_type,
                          case_ranges *seen) {
   for (size_t i = 0; i < node->case_branch.labels.len; i++) {
     ast_node *label = node->case_branch.labels.data[i];
-    constant lo, hi;
+    constant lo = {0}, hi = {0};
     if (is_range(label)) {
-      if (!evaluate_constant(label->binary.lhs, &lo)) {
+      if (!evaluate_constant_expr(label->binary.lhs, &lo)) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, label,
                             "constant expression expected");
         return;
       }
-      if (!evaluate_constant(label->binary.rhs, &hi)) {
+      if (!evaluate_constant_expr(label->binary.rhs, &hi)) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, label,
                             "constant expression expected");
         return;
       }
     } else {
-      if (!evaluate_constant(label, &lo)) {
+      if (!evaluate_constant_expr(label, &lo)) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, label,
                             "constant expression expected");
         return;
@@ -1392,7 +1673,7 @@ void analyze_designator(ast_node *node) {
   }
   node->sema.symbol = symbol_use(sym);
   // follow selectors and set type
-  if (sym->kind <= SYMBOL_TYPE && node->designator.selectors.len > 0) {
+  if (sym->kind <= SYMBOL_TYPE && node->designator.selectors.len > idx) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "CONST, TYPE or MODULE symbols cannot have selectors");
     return;
