@@ -245,7 +245,7 @@ static void type_append(char *buf, type *type) {
     str_append(buf, "UNKNOWN");
     return;
   }
-  // NOTE: if type has name, print that; recursive types always have a name,
+  // NOTE: if type has a name, print that; recursive types always have a name,
   //       so this also prevents recursion
   if (type->name != NULL) {
     str_append(buf, "%s", type->name);
@@ -318,6 +318,9 @@ static void type_append(char *buf, type *type) {
 }
 
 const char *type_str(type *type) {
+  // NOTE: string buffer is needed since this function can be called N times in
+  //       diagnostic and if this would be a static buffer, the last result
+  //       would be printed N times
   char *buf = str_buffer();
   type_append(buf, type);
   return buf;
