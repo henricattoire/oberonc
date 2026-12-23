@@ -9,7 +9,7 @@ source language since the primary goal of this project is to explore compiler de
 
 ## [docs](./docs/)
 
-The repository contains the Oberon-2 language specification and other documentation needed to understand the code (e.g., the finite
+The repository contains the Oberon language specification and other documentation needed to understand the code (e.g., the finite
 state machines used by the lexer).
 
 ## disclaimer

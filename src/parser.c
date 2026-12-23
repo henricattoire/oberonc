@@ -352,7 +352,7 @@ char *operator_name(ast_operator_kind oper) {
   case AST_OPERATOR_GT:
     return ">";
   case AST_OPERATOR_GE:
-    return "<=";
+    return ">=";
   case AST_OPERATOR_IN:
     return "IN";
   case AST_OPERATOR_IS:
@@ -949,7 +949,7 @@ void parse_var_declaration(ast_nodes *nodes) {
   }
 }
 
-ast_node *parse_formal_type() {
+ast_node *parse_formal_type(bool accept_procedure) {
   ast_node *node = ast_node_init(AST_NODE_TYPE);
   switch (peek().kind) {
   case TOKEN_IDENT:
@@ -961,9 +961,12 @@ ast_node *parse_formal_type() {
     expect(TOKEN_OF);
     node->type.kind = AST_TYPE_ARRAY;
     node->type.array.sizes = (ast_nodes){0};
-    node->type.array.type = parse_qualident();
+    node->type.array.type = parse_formal_type(false);
     break;
   case TOKEN_PROCEDURE:
+    if (!accept_procedure) {
+      parse_error("procedure type not allowed here");
+    }
     expect(TOKEN_PROCEDURE);
     node->type.kind = AST_TYPE_PROCEDURE;
     // NOTE: formal parameters aren't optional as in language spec
@@ -996,7 +999,7 @@ void parse_fp_section(ast_nodes *formal_parameters) {
   // ':'
   expect(TOKEN_COLON);
   // type
-  ast_node *type = parse_formal_type();
+  ast_node *type = parse_formal_type(true);
   for (size_t i = 0; i < args.len; i++) {
     ast_node *node = ast_node_init(AST_NODE_FORMAL_PARAMETER);
     node->formal_parameter.ident = args.data[i];
@@ -1028,14 +1031,22 @@ ast_node *parse_formal_parameters() {
   // [ ':' qualident]
   node->formal_parameters.return_type = NULL;
   if (match(TOKEN_COLON)) {
-    node->formal_parameters.return_type = parse_qualident();
+    // NOTE: wrap in type node so analyzer can use it more easily
+    ast_node *type = ast_node_init(AST_NODE_TYPE);
+    type->type.kind = AST_TYPE_QUALIDENT;
+    type->type.qualident = parse_qualident();
+    node->formal_parameters.return_type = type;
   }
   return node;
 }
 
 void parse_procedure_declaration(ast_nodes *nodes) {
   // PROCEDURE
-  expect(TOKEN_PROCEDURE);
+  if (!match(TOKEN_PROCEDURE)) {
+    parse_error("expected PROCEDURE but got %s",
+                token_kind_str(peek().kind, true));
+    return; // NOTE: consume nothing, otherwise recursing would never end
+  }
   ast_node *node = ast_node_init(AST_NODE_DECLARATION);
   if (match(TOKEN_CARET)) {
     node->declaration.kind = AST_DECLARATION_PROCEDURE_FORWARD;
@@ -1059,7 +1070,7 @@ void parse_procedure_declaration(ast_nodes *nodes) {
     expect(TOKEN_SEMICOLON);
     // DeclarationSequence
     node->declaration.procedure_declaration.declarations =
-        parse_declaration_sequence(); // FIXME: avoid infinite recursion
+        parse_declaration_sequence();
     node->declaration.procedure_declaration.body = (ast_nodes){0};
     // [BEGIN StatementSequence]
     if (match(TOKEN_BEGIN)) {

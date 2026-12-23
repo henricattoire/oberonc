@@ -1,5 +1,6 @@
 #include "sema.h"
 #include "diagnostic.h"
+#include "global.h"
 #include <math.h>
 #include <stdarg.h>
 #include <string.h>
@@ -13,7 +14,7 @@ typedef enum { FORWARD_REF_POINTER, FORWARD_REF_PROCEDURE } forward_ref_kind;
 
 typedef struct forward_ref {
   forward_ref_kind kind;
-  ast_node *node;
+  uint8_t depth;
   union {
     struct {
       name *name;
@@ -21,6 +22,7 @@ typedef struct forward_ref {
     } pointer;
     symbol *procedure;
   };
+  ast_node *node;
 } forward_ref;
 
 typedef struct forward_refs {
@@ -99,42 +101,53 @@ void scope_push() {
 }
 
 forward_ref *add_forward_ref(forward_ref_kind kind, ast_node *node) {
+  assert(analyzer.current_scope != NULL);
   forward_ref *ref = (forward_ref *)malloc(sizeof(forward_ref));
   ref->kind = kind;
+  ref->depth = analyzer.current_scope->depth;
   ref->node = node;
   da_append(&analyzer.pending_forward_refs, ref);
   return ref;
 }
 
-void resolve_pending_forward_refs() {
-  for (size_t i = 0; i < analyzer.pending_forward_refs.len; i++) {
-    forward_ref *pending_forward_ref = analyzer.pending_forward_refs.data[i];
+void resolve_pending_forward_refs(bool only_pointers) {
+  assert(analyzer.current_scope != NULL);
+  forward_refs *refs = &analyzer.pending_forward_refs;
+  size_t j = 0;
+  for (size_t i = 0; i < refs->len; i++) {
+    forward_ref *ref = refs->data[i];
+    if (ref->depth != analyzer.current_scope->depth) {
+      refs->data[j++] = ref;
+      continue;
+    }
+    if (only_pointers && ref->kind != FORWARD_REF_POINTER) {
+      refs->data[j++] = ref;
+      continue;
+    }
     symbol *sym = NULL;
-    switch (pending_forward_ref->kind) {
+    switch (ref->kind) {
     case FORWARD_REF_POINTER:
-      sym = lookup_current_scope(pending_forward_ref->pointer.name);
-      if (sym == NULL) {
+      sym = lookup_current_scope(ref->pointer.name);
+      if (sym == NULL || sym->kind != SYMBOL_TYPE) {
         analyzer_diagnostic(
-            DIAGNOSTIC_ERROR, pending_forward_ref->node,
+            DIAGNOSTIC_ERROR, ref->node,
             "pointer forward reference must be declared in same scope");
       } else {
-        pending_forward_ref->pointer.type = type_use(sym->type);
+        ref->pointer.type->pointer.type = type_use(sym->type);
       }
       break;
     case FORWARD_REF_PROCEDURE:
-      sym = pending_forward_ref->procedure;
+      sym = ref->procedure;
       if (!sym->procedure.declared) {
         analyzer_diagnostic(
-            DIAGNOSTIC_ERROR, pending_forward_ref->node,
+            DIAGNOSTIC_ERROR, ref->node,
             "procedure forward reference must be declared in same scope");
       }
       break;
     }
+    free(ref);
   }
-  if (analyzer.pending_forward_refs.data) {
-    free(analyzer.pending_forward_refs.data);
-  }
-  analyzer.pending_forward_refs = (forward_refs){0};
+  refs->len = j;
   analyzer.panic = false;
 }
 
@@ -143,7 +156,6 @@ void scope_pop() {
     scope *scp = analyzer.current_scope;
     analyzer.current_scope = scp->parent;
     scope_free(scp, false);
-    resolve_pending_forward_refs();
   }
 }
 
@@ -429,8 +441,10 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     break;
   }
   case AST_TYPE_ARRAY: {
-    type *current = type_init(TYPE_ARRAY);
-    current->array.size = -1; // NOTE: open array has no sizes list
+    result = type_init(TYPE_ARRAY);
+    result->array.size = -1; // NOTE: open array has no sizes list
+    result->array.type = NULL;
+    type *current = result;
     for (size_t i = 0; i < node->type.array.sizes.len; i++) {
       ast_node *expr = node->type.array.sizes.data[i];
       constant c;
@@ -438,20 +452,28 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       if (!evaluate_constant(expr, &c) || c.kind != CONSTANT_INTEGER) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, expr,
                             "array size must be a constant integer");
+        type_free(result);
         return NULL;
       }
       if (c.value.integer == 0) {
         analyzer_diagnostic(DIAGNOSTIC_WARNING, expr, "array size is zero");
       }
       current->array.size = c.value.integer;
-      // last nested array type is equal to type of array node
+      // outer arrays point to next array
       if (i != node->type.array.sizes.len - 1) {
-        current->array.type = type_init(TYPE_ARRAY);
-        current = current->array.type;
+        type *next = type_init(TYPE_ARRAY);
+        next->array.type = NULL;
+        current->array.type = next;
+        current = next;
       }
     }
-    result = current;
-    result->array.type = get_type(node->type.array.type, false);
+    // innermost array has the element type
+    current->array.type = get_type(node->type.array.type, false);
+    // invalid element type
+    if (current->array.type == NULL) {
+      type_free(result);
+      result = NULL;
+    }
     break;
   }
   case AST_TYPE_RECORD: {
@@ -479,14 +501,17 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     result = type_init(TYPE_POINTER);
     result->pointer.type = get_type(node->type.pointer, true);
     if (result->pointer.type == NULL) {
-      forward_ref *ref = add_forward_ref(FORWARD_REF_POINTER, node);
-      ref->pointer.type = result;
-      if (node->type.pointer->type.qualident->qualident.prefix != NULL) {
+      ast_node *target = node->type.pointer;
+      if (target->type.kind != AST_TYPE_QUALIDENT ||
+          target->type.qualident->qualident.prefix != NULL) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                             "pointer forward reference must be an identifier "
                             "declared in the same scope");
         return NULL;
       }
+      forward_ref *ref = add_forward_ref(FORWARD_REF_POINTER, node);
+      ref->pointer.type = result;
+      ref->pointer.name = node->type.pointer->type.qualident->qualident.ident;
     }
     break;
   case AST_TYPE_PROCEDURE:
@@ -531,6 +556,19 @@ bool verify_type(ast_node *node, type_kind min, type_kind max) {
          node->sema.type->kind <= max;
 }
 
+bool verify_operands_type_nullable(ast_node *node, type_kind kind) {
+  assert(kind == TYPE_POINTER || kind == TYPE_PROCEDURE);
+  ast_node *lhs = node->binary.lhs;
+  ast_node *rhs = node->binary.rhs;
+  if (!verify_type(lhs, kind, kind) && !verify_type(lhs, TYPE_NIL, TYPE_NIL)) {
+    return false;
+  }
+  if (!verify_type(rhs, kind, kind) && !verify_type(rhs, TYPE_NIL, TYPE_NIL)) {
+    return false;
+  }
+  return true;
+}
+
 bool verify_operands_type(ast_node *node, type_kind min, type_kind max,
                           bool allow_unary) {
   ast_node *lhs = node->binary.lhs;
@@ -550,8 +588,12 @@ bool verify_operands_type(ast_node *node, type_kind min, type_kind max,
 bool verify_operands_array_type(ast_node *node, type_kind kind) {
   ast_node *lhs = node->binary.lhs;
   ast_node *rhs = node->binary.rhs;
-  if (!verify_type(lhs, TYPE_ARRAY, TYPE_ARRAY) ||
-      !verify_type(rhs, TYPE_ARRAY, TYPE_ARRAY)) {
+  if (!verify_type(lhs, TYPE_ARRAY, TYPE_ARRAY) &&
+      !verify_type(lhs, TYPE_STRING, TYPE_STRING)) {
+    return false;
+  }
+  if (!verify_type(rhs, TYPE_ARRAY, TYPE_ARRAY) &&
+      !verify_type(rhs, TYPE_STRING, TYPE_STRING)) {
     return false;
   }
   return lhs->sema.type->array.type->kind == kind &&
@@ -808,8 +850,8 @@ type *follow_selector_field(ast_node *node, type *current_type) {
   }
   // find field in record or the records it extends
   name *ident = node->selector_field.ident;
-  type *field_type = find_field(current_type, ident);
-  type *base_type = current_type->record.base;
+  type *field_type = find_field(record_type, ident);
+  type *base_type = record_type->record.base;
   while (field_type == NULL && base_type != NULL) {
     assert(base_type->kind == TYPE_RECORD);
     field_type = find_field(base_type, ident);
@@ -881,6 +923,7 @@ void analyze_module(ast_node *module) {
   for (size_t i = 0; i < module->module.declarations.len; i++) {
     analyze_declaration(module->module.declarations.data[i]);
   }
+  resolve_pending_forward_refs(false);
   for (size_t i = 0; i < module->module.body.len; i++) {
     analyze_stmt(module->module.body.data[i]);
   }
@@ -954,13 +997,15 @@ void analyze_declaration(ast_node *node) {
     sym->procedure.declared = true;
     sym->procedure.assignable =
         node->declaration.procedure_declaration.assignable;
+    resolve_pending_forward_refs(
+        true); // NOTE: procedure might use pointer types of enclosing type
     scope_push();
     ast_nodes declarations =
         node->declaration.procedure_declaration.declarations;
     for (size_t i = 0; i < declarations.len; i++) {
       analyze_declaration(declarations.data[i]);
     }
-    resolve_pending_forward_refs();
+    resolve_pending_forward_refs(false);
     ast_nodes body = node->declaration.procedure_declaration.body;
     for (size_t i = 0; i < body.len; i++) {
       analyze_stmt(body.data[i]);
@@ -1126,11 +1171,12 @@ void analyze_loop_stmt(ast_node *node) {
                         type_str(c->sema.type));
     return;
   }
-  analyzer.inside_loop = c == NULL;
+  bool was_inside_loop = analyzer.inside_loop;
+  analyzer.inside_loop = was_inside_loop || c == NULL;
   for (size_t i = 0; i < node->loop_stmt.body.len; i++) {
     analyze_stmt(node->loop_stmt.body.data[i]);
   }
-  analyzer.inside_loop = false;
+  analyzer.inside_loop = was_inside_loop;
 }
 
 void analyze_with_stmt(ast_node *node) {
@@ -1358,9 +1404,9 @@ void analyze_oper(ast_node *node) {
         verify_operands_type(node, TYPE_CHAR, TYPE_CHAR, false) ||
         verify_operands_array_type(node, TYPE_CHAR) ||
         verify_operands_type(node, TYPE_BOOLEAN, TYPE_BOOLEAN, false) ||
-        verify_operands_type(node, TYPE_POINTER, TYPE_POINTER, false) ||
+        verify_operands_type_nullable(node, TYPE_POINTER) ||
         verify_operands_type(node, TYPE_SET, TYPE_SET, false) ||
-        verify_operands_type(node, TYPE_PROCEDURE, TYPE_PROCEDURE, false)) {
+        verify_operands_type_nullable(node, TYPE_PROCEDURE)) {
       node->sema.type = get_basic_type(TYPE_BOOLEAN);
     } else {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, node,

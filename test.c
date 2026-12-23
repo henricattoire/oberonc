@@ -696,9 +696,8 @@ static char *assert_node_type_procedure(ast_node *node, uint args,
   mu_assert(node->type.kind == AST_TYPE_PROCEDURE);
   mu_assert(node->type.procedure->formal_parameters.parameters.len == args);
   if (return_type != NULL) {
-    mu_check(assert_node_qualident(
-        node->type.procedure->formal_parameters.return_type, NULL,
-        return_type));
+    mu_check(assert_node_type_qualident(
+        node->type.procedure->formal_parameters.return_type, return_type));
   } else {
     mu_assert(node->type.procedure->formal_parameters.return_type == NULL);
   }
@@ -723,10 +722,10 @@ static char *assert_node_formal_parameters(ast_node *node, uint args,
   mu_assert(node->kind == AST_NODE_FORMAL_PARAMETERS);
   mu_assert(node->formal_parameters.parameters.len == args);
   if (return_type != NULL) {
-    mu_check(assert_node_qualident(node->formal_parameters.return_type, NULL,
-                                   return_type));
+    mu_check(assert_node_type_qualident(node->formal_parameters.return_type,
+                                        return_type));
   } else {
-    mu_assert(node->type.procedure->formal_parameters.return_type == NULL);
+    mu_assert(node->formal_parameters.return_type == NULL);
   }
   return 0;
 }

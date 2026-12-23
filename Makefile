@@ -18,7 +18,10 @@ test: $(OBJS) test.c
 test-run: test
 	valgrind --leak-check=full ./$(TARGET)_test
 
-build/%.o: src/%.c
+build:
+	mkdir -p $@
+
+build/%.o: src/%.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 
 clean:

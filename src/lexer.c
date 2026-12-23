@@ -825,6 +825,7 @@ token next_token() {
     case 20:
       c = next_char();
       if (c == SENTINAL) {
+        bp.eof = true;
         lexer_error("unclosed comment");
       } else if (c == '*') {
         state = 21;
@@ -836,6 +837,7 @@ token next_token() {
       c = next_char();
       if (c == ')') {
         state = 0; // end of comment, reset
+        bp.lexeme_begin = bp.forward;
       } else {
         state = 20;
       }
@@ -875,6 +877,7 @@ token next_token() {
     case 25:
       c = next_char();
       if (c == SENTINAL) {
+        bp.eof = true;
         lexer_error("unclosed string");
       } else if (c == '"') {
         token.kind = TOKEN_STRING;

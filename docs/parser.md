@@ -8,6 +8,18 @@ non-terminal to parse next by inspecting only the next token.
 
 The parser differs from the language specification in the following ways:
 
-- PROCEDURE declarations and types always have formal parameters; zero arguments are written as ().
-- RECORD always has at least one field.
-- CASE branches cannot be empty.
+* PROCEDURE
+
+Procedure declarations and types always have formal parameters; zero arguments are written as ().
+
+* RECORD
+
+Records need to have at least one field.
+
+* CASE
+
+Case branches cannot be empty.
+
+* Statements
+
+Statements cannot be empty.
