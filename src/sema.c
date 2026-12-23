@@ -134,11 +134,13 @@ void module_free(void *value) {
 void declare_basic_type(const char *str, type_kind kind) {
   symbol *sym = declare(name_table_find(str), SYMBOL_TYPE);
   sym->type = type_init(kind);
+  sym->type->name = name_table_find(str);
 }
 
 void declare_boolean_constant(const char *str, bool value) {
   symbol *sym = declare(name_table_find(str), SYMBOL_CONSTANT);
   sym->type = type_init(TYPE_BOOLEAN);
+  sym->type->name = name_table_find(str);
   sym->constant.kind = CONSTANT_BOOLEAN;
   sym->constant.value.boolean = value;
 }
