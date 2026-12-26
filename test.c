@@ -929,22 +929,28 @@ static char *test_analyzer_assert_procedure(type *t, size_t n, type *args[],
 }
 
 static char *test_analyzer_analyze_expr(char *source_code, ast_node **node,
-                                        bool expect_diagnostics) {
+                                        size_t expected_diagnostics) {
   if (*node != NULL) {
     ast_node_free(*node);
     *node = NULL;
   }
   mu_check(test_parse_node_start(source_code, false, parse_expr, node));
   analyze_expr(*node);
-  if (expect_diagnostics) {
-    mu_assert(get_diagnostics().len > 0);
-    clear_diagnostics();
-  } else {
-    if (get_diagnostics().len != 0) {
-      print_diagnostics();
-    }
-    mu_assert(get_diagnostics().len == 0);
+  mu_assert(get_diagnostics().len == expected_diagnostics);
+  clear_diagnostics();
+  return 0;
+}
+
+static char *test_analyzer_analyze_stmt(char *source_code, ast_node **node,
+                                        size_t expected_diagnostics) {
+  if (*node != NULL) {
+    ast_node_free(*node);
+    *node = NULL;
   }
+  mu_check(test_parse_node_start(source_code, false, parse_stmt, node));
+  analyze_stmt(*node);
+  mu_assert(get_diagnostics().len == expected_diagnostics);
+  clear_diagnostics();
   return 0;
 }
 
@@ -1041,22 +1047,9 @@ ast_node *ast_synthesize_module(const char *name, ast_nodes imports) {
   (type *[]) { __VA_ARGS__ }
 
 static char *test_analyze_expr() {
+  // start test and create test variables, types
   ast_node *node = NULL;
   test_analyzer_start("Expression");
-  // literal
-  mu_check(test_analyzer_analyze_expr("1", &node, false));
-  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
-            node->sema.type->kind == TYPE_INTEGER);
-  mu_check(test_analyzer_analyze_expr("0.5", &node, false));
-  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
-            node->sema.type->kind == TYPE_REAL);
-  mu_check(test_analyzer_analyze_expr("\"A\"", &node, false));
-  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
-            node->sema.type->kind == TYPE_CHAR);
-  mu_check(test_analyzer_analyze_expr("\"Hello, world!\"", &node, false));
-  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
-            node->sema.type->kind == TYPE_STRING);
-  // designator
   type *integer = lookup_global_scope("INTEGER")->type;
   type *boolean = lookup_global_scope("BOOLEAN")->type;
   type *character = lookup_global_scope("CHAR")->type;
@@ -1077,93 +1070,106 @@ static char *test_analyze_expr() {
   test_analyzer_declare_variable("f", integer);
   test_analyzer_declare_variable("g", pra);
   test_analyzer_declare_type("h", rb);
-  mu_check(test_analyzer_analyze_expr("a", &node, false));
+  // literal
+  mu_check(test_analyzer_analyze_expr("1", &node, 0));
+  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
+            node->sema.type->kind == TYPE_INTEGER);
+  mu_check(test_analyzer_analyze_expr("0.5", &node, 0));
+  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
+            node->sema.type->kind == TYPE_REAL);
+  mu_check(test_analyzer_analyze_expr("\"A\"", &node, 0));
+  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
+            node->sema.type->kind == TYPE_CHAR);
+  mu_check(test_analyzer_analyze_expr("\"Hello, world!\"", &node, 0));
+  mu_assert(node->sema.symbol == NULL && node->sema.type != NULL &&
+            node->sema.type->kind == TYPE_STRING);
+  // designator
+  mu_check(test_analyzer_analyze_expr("a", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type == node->sema.type);
   mu_check(test_analyzer_assert_pointer(node->sema.type, TYPE_INTEGER));
-  mu_check(test_analyzer_analyze_expr("a^", &node, false));
+  mu_check(test_analyzer_analyze_expr("a^", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
   mu_check(test_analyzer_assert_pointer(node->sema.symbol->type, TYPE_INTEGER));
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
-  mu_check(test_analyzer_analyze_expr("b[3]", &node, false));
+  mu_check(test_analyzer_analyze_expr("b[3]", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
   mu_check(
       test_analyzer_assert_array(node->sema.symbol->type, TYPE_POINTER, 10));
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_POINTER));
-  mu_check(test_analyzer_analyze_expr("b[3]^", &node, false));
+  mu_check(test_analyzer_analyze_expr("b[3]^", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
   mu_check(
       test_analyzer_assert_array(node->sema.symbol->type, TYPE_POINTER, 10));
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
-  mu_check(test_analyzer_analyze_expr("c.x", &node, false));
+  mu_check(test_analyzer_analyze_expr("c.x", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
   mu_check(
       test_analyzer_assert_record(node->sema.symbol->type, 1, C("x"), NULL));
-  mu_check(test_analyzer_analyze_expr("d(3)", &node, false));
+  mu_check(test_analyzer_analyze_expr("d(f)", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_check(test_analyzer_assert_procedure(node->sema.symbol->type, 1,
                                           T(integer), B(true), character));
   mu_assert(node->sema.symbol->type != node->sema.type);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_CHAR));
-  // error
-  mu_check(test_analyzer_analyze_expr("a[2]", &node, true));
-  mu_check(test_analyzer_analyze_expr("b^", &node, true));
-  mu_check(test_analyzer_analyze_expr("c()", &node, true));
-  mu_check(test_analyzer_analyze_expr("d(x)", &node, true));
+  mu_check(test_analyzer_analyze_expr("a[2]", &node, 1));
+  mu_check(test_analyzer_analyze_expr("b^", &node, 1));
+  mu_check(test_analyzer_analyze_expr("c()", &node, 1));
+  mu_check(test_analyzer_analyze_expr("d(3)", &node, 1));
+  mu_check(test_analyzer_analyze_expr("d(x)", &node, 2));
   // operations
-  mu_check(test_analyzer_analyze_expr("e & e", &node, false));
+  mu_check(test_analyzer_analyze_expr("e & e", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_BOOLEAN));
-  mu_check(test_analyzer_analyze_expr("~ e", &node, false));
+  mu_check(test_analyzer_analyze_expr("~ e", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_BOOLEAN));
-  mu_check(test_analyzer_analyze_expr("-5", &node, false));
+  mu_check(test_analyzer_analyze_expr("-5", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
-  mu_check(test_analyzer_analyze_expr("1 + f", &node, false));
+  mu_check(test_analyzer_analyze_expr("1 + f", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
-  mu_check(test_analyzer_analyze_expr("1 / f", &node, false));
+  mu_check(test_analyzer_analyze_expr("1 / f", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_REAL));
-  mu_check(test_analyzer_analyze_expr("{2} / {3}", &node, false));
+  mu_check(test_analyzer_analyze_expr("{2} / {3}", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_SET));
-  mu_check(test_analyzer_analyze_expr("2 DIV 3", &node, false));
+  mu_check(test_analyzer_analyze_expr("2 DIV 3", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
-  mu_check(test_analyzer_analyze_expr("\"a\" # \"b\"", &node, false));
+  mu_check(test_analyzer_analyze_expr("\"a\" # \"b\"", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_BOOLEAN));
-  mu_check(test_analyzer_analyze_expr("\"a\" < \"b\"", &node, false));
+  mu_check(test_analyzer_analyze_expr("\"a\" < \"b\"", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_BOOLEAN));
-  mu_check(test_analyzer_analyze_expr("3 IN {3}", &node, false));
+  mu_check(test_analyzer_analyze_expr("3 IN {3}", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_BOOLEAN));
-  mu_check(test_analyzer_analyze_expr("g IS h", &node, false));
+  mu_check(test_analyzer_analyze_expr("g IS h", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_BOOLEAN));
-  // error
-  mu_check(test_analyzer_analyze_expr("e & a", &node, true));
-  mu_check(test_analyzer_analyze_expr("e + 3", &node, true));
-  mu_check(test_analyzer_analyze_expr("{3} * 3", &node, true));
-  mu_check(test_analyzer_analyze_expr("2 MOD 3.0", &node, true));
-  mu_check(test_analyzer_analyze_expr("3.0 IN {3}", &node, true));
+  mu_check(test_analyzer_analyze_expr("e & a", &node, 1));
+  mu_check(test_analyzer_analyze_expr("e + 3", &node, 1));
+  mu_check(test_analyzer_analyze_expr("{3} * 3", &node, 1));
+  mu_check(test_analyzer_analyze_expr("2 MOD 3.0", &node, 1));
+  mu_check(test_analyzer_analyze_expr("3.0 IN {3}", &node, 1));
   // set
-  mu_check(test_analyzer_analyze_expr("{1, 2, 3}", &node, false));
+  mu_check(test_analyzer_analyze_expr("{1, 2, 3}", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_SET));
-  mu_check(test_analyzer_analyze_expr("{1..10}", &node, false));
+  mu_check(test_analyzer_analyze_expr("{1..10}", &node, 0));
   mu_assert(node->sema.symbol == NULL);
   mu_check(test_analyzer_assert_type(node->sema.type, TYPE_SET));
-  // error
-  mu_check(test_analyzer_analyze_expr("{a, 2, 3}", &node, true));
-  mu_check(test_analyzer_analyze_expr("{\"a\"..\"h\"}", &node, true));
+  mu_check(test_analyzer_analyze_expr("{a, 2, 3}", &node, 1));
+  mu_check(test_analyzer_analyze_expr("{\"a\"..\"h\"}", &node, 1));
+  // end test
   test_analyzer_node_end(node);
   type_free(pi);
   type_free(arr);
@@ -1175,7 +1181,83 @@ static char *test_analyze_expr() {
 }
 
 static char *test_analyze_stmt() {
-  // TODOO: test
+  // start test and create test variables, types
+  ast_node *node = NULL;
+  test_analyzer_start("Statement");
+  type *integer = lookup_global_scope("INTEGER")->type;
+  type *boolean = lookup_global_scope("BOOLEAN")->type;
+  type *pi = test_analyzer_create_pointer_type(integer);
+  type *arr = test_analyzer_create_array_type(pi, 10);
+  type *ra =
+      test_analyzer_create_record_type(1, C("x"), T(integer), B(true), NULL);
+  type *rb =
+      test_analyzer_create_record_type(1, C("y"), T(integer), B(true), ra);
+  type *pra = test_analyzer_create_pointer_type(ra);
+  type *prb = test_analyzer_create_pointer_type(rb);
+  type *proc =
+      test_analyzer_create_procedure_type(1, T(integer), B(true), NULL);
+  test_analyzer_declare_variable("a", pi);
+  test_analyzer_declare_variable("b", arr);
+  test_analyzer_declare_variable("c", ra);
+  test_analyzer_declare_variable("d", proc);
+  test_analyzer_declare_variable("e", boolean);
+  test_analyzer_declare_variable("f", integer);
+  test_analyzer_declare_variable("g", pra);
+  test_analyzer_declare_type("h", prb);
+  // assignment
+  mu_check(test_analyzer_analyze_stmt("f := 3", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("e := TRUE = TRUE", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("d := d", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("b := c", &node, 1));
+  // procedure call
+  mu_check(test_analyzer_analyze_stmt("d(f)", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("d(\"x\")", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("d(3)", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("d", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("e", &node, 1));
+  // if
+  mu_check(test_analyzer_analyze_stmt("IF f = 2 THEN f := 1 END", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("IF f = 2 THEN f := 1 ELSE f := 2 END",
+                                      &node, 0));
+  mu_check(test_analyzer_analyze_stmt("IF f THEN f := 1 END", &node, 1));
+  // case
+  mu_check(test_analyzer_analyze_stmt("CASE f OF 1: f := 2 | 2, 3: f := 1 END",
+                                      &node, 0));
+  mu_check(test_analyzer_analyze_stmt("CASE f OF 1..5: f := 6 ELSE f := 1 END",
+                                      &node, 0));
+  mu_check(test_analyzer_analyze_stmt("CASE e OF 1: f := 1 END", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("CASE f OF f: f := 1 END", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("CASE f OF 1..3: f := 1 | 2: f := 2 END",
+                                      &node, 1));
+  // loop
+  mu_check(test_analyzer_analyze_stmt("LOOP f := f + 1 END", &node, 0));
+  mu_check(
+      test_analyzer_analyze_stmt("WHILE f < 10 DO f := f + 1 END", &node, 0));
+  mu_check(
+      test_analyzer_analyze_stmt("REPEAT f := f + 1 UNTIL f = 10", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("WHILE f DO f := f + 1 END", &node, 1));
+  // with
+  mu_check(test_analyzer_analyze_stmt("WITH g : h DO g.y := 1 END", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("WITH g : f DO f := 1 END", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("WITH f : h DO f := 1 END", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("WITH a : h DO f := 1 END", &node, 1));
+  // exit
+  mu_check(test_analyzer_analyze_stmt("LOOP EXIT END", &node, 0));
+  mu_check(
+      test_analyzer_analyze_stmt("LOOP IF f = 2 THEN EXIT END END", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("EXIT", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("WHILE f < 10 DO EXIT END", &node, 1));
+  // return
+  // N/A
+  // end test
+  test_analyzer_node_end(node);
+  type_free(pi);
+  type_free(arr);
+  type_free(ra);
+  type_free(rb);
+  type_free(pra);
+  type_free(prb);
+  type_free(proc);
   return 0;
 }
 

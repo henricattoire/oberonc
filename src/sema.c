@@ -166,9 +166,9 @@ void analyzer_init() {
   declare_boolean_constant("TRUE", true);
   declare_boolean_constant("FALSE", false);
   // procedures
-  // TODOO: implement
+  // TODO: implement
   // add precompiled modules
-  // TODOO: implement
+  // TODO: implement
   analyzer.current_procedure = NULL;
   analyzer.current_procedure_has_return = false;
   analyzer.inside_loop = false;
@@ -283,6 +283,19 @@ symbol *lookup_module_scope(name *prefix, name *ident) {
   }
   if (mod != NULL && ident != NULL) {
     sym = (symbol *)hashmap_string_find(mod->exported_symbol_table, ident);
+  }
+  return sym;
+}
+
+symbol *lookup_qualident(ast_node *node) {
+  symbol *sym = NULL;
+  if (node->qualident.prefix == NULL) {
+    sym = lookup(node->qualident.ident);
+  } else {
+    symbol *mod = lookup(node->qualident.prefix);
+    if (mod != NULL && mod->kind == SYMBOL_MODULE) {
+      sym = lookup_module_scope(mod->module.name, node->qualident.ident);
+    }
   }
   return sym;
 }
@@ -497,9 +510,8 @@ double to_double(constant *c) {
 }
 
 int compare_constants(constant *lhs, constant *rhs) {
-  // NOTE: returns a negative value, 0, or a positive value to indicate whether
-  //       the first constant is less than, equal to, or greater than the second
-  //       constant; for set and boolean comparison is only used for # and =
+  // NOTE: return value behaves similar to strcmp for numbers; set and boolean
+  //       return value is 0 or 1 since it is exclusively used to test equality
   if (lhs->kind == CONSTANT_STRING) {
     return strcmp(lhs->value.string, rhs->value.string);
   } else if (lhs->kind == CONSTANT_SET) {
@@ -614,7 +626,6 @@ bool evaluate_oper(constant *lhs, ast_operator_kind oper, constant *rhs,
       return false;
     }
     result->kind = CONSTANT_INTEGER;
-    // NOTE: oberonc mod behaves differently than C mod
     result->value.integer = lhs->value.integer % rhs->value.integer;
     return true;
     break;
@@ -702,7 +713,7 @@ bool evaluate_constant(ast_node *expr, constant *value) {
     break;
   case AST_NODE_DESIGNATOR: {
     symbol *sym = expr->sema.symbol;
-    // TODOO: allow MIN() and MAX() predefined procedures
+    // TODO: allow MIN() and MAX() predefined procedures
     if (sym == NULL || sym->kind != SYMBOL_CONSTANT ||
         sym->constant.kind == CONSTANT_INVALID) {
       return false;
@@ -746,15 +757,13 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
   }
   switch (node->type.kind) {
   case AST_TYPE_QUALIDENT: {
-    symbol *sym = NULL;
-    if (node->type.qualident->qualident.prefix == NULL) {
-      sym = lookup(node->type.qualident->qualident.ident);
-    } else {
-      sym = lookup_module_scope(node->type.qualident->qualident.prefix,
-                                node->type.qualident->qualident.ident);
-    }
+    symbol *sym = lookup_qualident(node->type.qualident);
     if (sym == NULL && !forward_ref_allowed) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "unknown type");
+      return NULL;
+    }
+    if (sym != NULL && sym->kind != SYMBOL_TYPE) {
+      analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "expected a type");
       return NULL;
     }
     if (sym != NULL) {
@@ -829,6 +838,7 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                             "pointer forward reference must be an identifier "
                             "declared in the same scope");
+        type_free(result);
         return NULL;
       }
       forward_ref *ref = add_forward_ref(FORWARD_REF_POINTER, node);
@@ -1060,7 +1070,35 @@ bool is_assignment_compatible(type *dst, type *src) {
   return is_equal_type(dst, src);
 }
 
-bool is_parameter_compatible(type *formal, type *actual, bool var) {
+bool is_variable_designator(ast_node *node) {
+  if (node->kind != AST_NODE_DESIGNATOR ||
+      (!verify_symbol(node, SYMBOL_VARIABLE) &&
+       !verify_symbol(node, SYMBOL_PARAMETER))) {
+    return false;
+  }
+  ast_nodes selectors = node->designator.selectors;
+  if (selectors.len == 0) {
+    return true;
+  }
+  ast_node *final = selectors.data[selectors.len - 1];
+  if (final->kind != AST_NODE_SELECTOR_APPLY) {
+    return true;
+  }
+  // NOTE: a type guard v(T) is still a variable, the result
+  //       of a procedure call is not
+  return final->selector_apply.args.len == 1 &&
+         verify_symbol(final->selector_apply.args.data[0], SYMBOL_TYPE);
+}
+
+bool is_parameter_compatible(type *formal, ast_node *expr, bool var) {
+  type *actual = expr->sema.type;
+  // TODO: predefined procedures like MIN() and MAX() have types as arguments
+  if (verify_symbol(expr, SYMBOL_TYPE)) {
+    return false;
+  }
+  if (var && !is_variable_designator(expr)) {
+    return false;
+  }
   if (formal == NULL || actual == NULL) {
     return false;
   }
@@ -1144,7 +1182,7 @@ type *follow_selector_apply(ast_node *node, type *current_type, bool is_var) {
       ast_node *expr = node->selector_apply.args.data[i];
       analyze_expr(expr);
       if (!is_parameter_compatible(
-              current_type->procedure.args.data[i], expr->sema.type,
+              current_type->procedure.args.data[i], expr,
               current_type->procedure.is_variable.data[i])) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                             "argument %zu got type %s, expected type %s", i,
@@ -1403,9 +1441,27 @@ void analyze_assignment(ast_node *node) {
 
 void analyze_procedure_call(ast_node *node) {
   analyze_expr(node);
-  if (!verify_symbol(node, SYMBOL_PROCEDURE)) {
-    analyzer_diagnostic(DIAGNOSTIC_WARNING, node, "expected a procedure call");
+  ast_nodes selectors = node->designator.selectors;
+  bool applied = selectors.len > 0 && selectors.data[selectors.len - 1]->kind ==
+                                          AST_NODE_SELECTOR_APPLY;
+  if (verify_symbol(node, SYMBOL_TYPE) ||
+      (!applied && !verify_type(node, TYPE_PROCEDURE, TYPE_PROCEDURE))) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "expected a procedure call");
     return;
+  }
+  type *result = node->sema.type;
+  if (!applied) { // P stands for P()
+    if (result->procedure.args.len != 0) {
+      analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                          "procedure call got 0 arguments, expected %zu",
+                          result->procedure.args.len);
+      return;
+    }
+    result = result->procedure.return_type;
+  }
+  if (result != NULL) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "expected a call to a proper procedure");
   }
 }
 
@@ -1527,11 +1583,28 @@ void analyze_loop_stmt(ast_node *node) {
   analyzer.inside_loop = was_inside_loop;
 }
 
+void analyze_qualident(ast_node *node) {
+  symbol *sym = lookup_qualident(node);
+  if (sym == NULL) {
+    char *prefix = "";
+    char *dot = "";
+    if (node->qualident.prefix != NULL) {
+      prefix = node->qualident.prefix;
+      dot = ".";
+    }
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "undeclared symbol '%s%s%s'",
+                        prefix, dot, node->qualident.ident);
+    return;
+  }
+  node->sema.symbol = symbol_use(sym);
+  node->sema.type = type_use(sym->type);
+}
+
 void analyze_with_stmt(ast_node *node) {
   ast_node *v = node->with_stmt.variable;
   ast_node *t = node->with_stmt.type;
-  analyze_expr(v);
-  analyze_expr(t);
+  analyze_qualident(v);
+  analyze_qualident(t);
   if (!verify_symbol(t, SYMBOL_TYPE)) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "WITH v : T requires T to be a type");
@@ -1549,9 +1622,13 @@ void analyze_with_stmt(ast_node *node) {
                         "declared type T0 of v");
     return;
   }
+  // v has type T inside the body
+  type *declared_type = v->sema.symbol->type;
+  v->sema.symbol->type = t->sema.type;
   for (size_t i = 0; i < node->with_stmt.body.len; i++) {
     analyze_stmt(node->with_stmt.body.data[i]);
   }
+  v->sema.symbol->type = declared_type;
 }
 
 void analyze_exit_stmt(ast_node *node) {

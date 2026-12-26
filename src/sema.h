@@ -43,5 +43,6 @@ void analyze_import(ast_node *node);
 void analyze_declaration(ast_node *node);
 void analyze_stmt(ast_node *stmt);
 void analyze_expr(ast_node *expr);
+void analyze_designator(ast_node *node);
 
 #endif // SEMA_H
