@@ -1234,8 +1234,8 @@ static char *test_analyze_stmt() {
       test_analyzer_create_record_type(1, C("y"), T(integer), B(true), ra);
   type *pra = test_analyzer_create_pointer_type(ra);
   type *prb = test_analyzer_create_pointer_type(rb);
-  type *proc =
-      test_analyzer_create_procedure_type(1, T(integer), B(true), NULL);
+  type *proc = test_analyzer_create_procedure_type(1, T(integer), B(true),
+                                                   type_init(TYPE_VOID));
   test_analyzer_declare_variable("a", pi);
   test_analyzer_declare_variable("b", arr);
   test_analyzer_declare_variable("c", ra);
@@ -1256,6 +1256,10 @@ static char *test_analyze_stmt() {
   mu_check(test_analyzer_analyze_stmt("d(\"x\")", &node, 1));
   mu_check(test_analyzer_analyze_stmt("d(3)", &node, 1));
   mu_check(test_analyzer_analyze_stmt("d", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("d(f)(3)", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("d(f).x", &node, 2));
+  mu_check(test_analyzer_analyze_stmt("f := d(f)", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("g := d(f)", &node, 1));
   mu_check(test_analyzer_analyze_stmt("e", &node, 1));
   // if
   mu_check(test_analyzer_analyze_stmt("IF f = 2 THEN f := 1 END", &node, 0));

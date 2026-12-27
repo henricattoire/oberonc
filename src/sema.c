@@ -856,8 +856,10 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       da_append(&result->procedure.is_variable,
                 parameter->formal_parameter.variable);
     }
-    result->procedure.return_type =
-        get_type(node->type.procedure->formal_parameters.return_type, false);
+    ast_node *return_type = node->type.procedure->formal_parameters.return_type;
+    result->procedure.return_type = return_type != NULL
+                                        ? get_type(return_type, false)
+                                        : type_init(TYPE_VOID);
     break;
   }
   default:
@@ -1008,11 +1010,8 @@ bool is_equal_type(type *a, type *b) {
         return false;
       }
     }
-    if (a->procedure.return_type == NULL && b->procedure.return_type == NULL) {
-      return true;
-    } else {
-      return is_equal_type(a->procedure.return_type, b->procedure.return_type);
-    }
+    return is_equal_type(a->procedure.return_type, b->procedure.return_type);
+    break;
   default:
     break;
   }
@@ -1391,7 +1390,8 @@ void analyze_declaration(ast_node *node) {
       analyze_stmt(body.data[i]);
     }
     if (!analyzer.current_procedure_has_return &&
-        t->procedure.return_type != NULL) {
+        t->procedure.return_type != NULL &&
+        t->procedure.return_type->kind != TYPE_VOID) {
       analyzer_diagnostic(DIAGNOSTIC_WARNING, node,
                           "function procedure has no return statements");
     }
@@ -1445,8 +1445,11 @@ void analyze_procedure_call(ast_node *node) {
   ast_nodes selectors = node->designator.selectors;
   bool applied = selectors.len > 0 && selectors.data[selectors.len - 1]->kind ==
                                           AST_NODE_SELECTOR_APPLY;
-  if (verify_symbol(node, SYMBOL_TYPE) ||
-      (!applied && !verify_type(node, TYPE_PROCEDURE, TYPE_PROCEDURE))) {
+  if (verify_symbol(node, SYMBOL_TYPE)) { // e.g. type guard
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "expected a procedure call");
+    return;
+  }
+  if (!applied && !verify_type(node, TYPE_PROCEDURE, TYPE_PROCEDURE)) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "expected a procedure call");
     return;
   }
@@ -1460,7 +1463,7 @@ void analyze_procedure_call(ast_node *node) {
     }
     result = result->procedure.return_type;
   }
-  if (result != NULL) {
+  if (result != NULL && result->kind != TYPE_VOID) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "expected a call to a proper procedure");
   }
@@ -1652,7 +1655,10 @@ void analyze_return_stmt(ast_node *node) {
   }
   analyze_expr(node->return_stmt.value);
   type *expected = analyzer.current_procedure->type->procedure.return_type;
-  if (expected == NULL && node->return_stmt.value != NULL) {
+  if (expected == NULL) {
+    return;
+  }
+  if (expected->kind == TYPE_VOID && node->return_stmt.value != NULL) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "proper procedure requires void return statements");
     return;
@@ -1661,7 +1667,7 @@ void analyze_return_stmt(ast_node *node) {
   if (node->return_stmt.value && node->return_stmt.value->sema.type) {
     actual = node->return_stmt.value->sema.type;
   }
-  if (expected != NULL && !is_equal_type(expected, actual)) {
+  if (expected->kind != TYPE_VOID && !is_equal_type(expected, actual)) {
     analyzer_diagnostic(
         DIAGNOSTIC_ERROR, node,
         "function procedure requires return statements of type %s",

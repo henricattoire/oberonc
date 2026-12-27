@@ -286,13 +286,17 @@ static void type_append(char *buf, type *type) {
       type_append(buf, type->procedure.args.data[i]);
     }
     str_append(buf, ")");
-    if (type->procedure.return_type != NULL) {
+    if (type->procedure.return_type == NULL ||
+        type->procedure.return_type->kind != TYPE_VOID) {
       str_append(buf, ": ");
       type_append(buf, type->procedure.return_type);
     }
     break;
   case TYPE_NIL:
     str_append(buf, "NIL");
+    break;
+  case TYPE_VOID:
+    str_append(buf, "VOID");
     break;
   }
 }

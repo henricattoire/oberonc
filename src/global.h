@@ -52,7 +52,8 @@ typedef enum {
   TYPE_RECORD,
   TYPE_POINTER,
   TYPE_PROCEDURE,
-  TYPE_NIL
+  TYPE_NIL,
+  TYPE_VOID // NOTE: return type of proper procedures
 } type_kind;
 
 typedef struct types {
@@ -83,7 +84,7 @@ typedef struct type {
     struct {
       types args;
       bools is_variable;
-      struct type *return_type;
+      struct type *return_type; // NULL if invalid, TYPE_VOID if none
     } procedure;
   };
 } type;
