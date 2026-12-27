@@ -146,6 +146,7 @@ typedef struct symbol {
     struct {
       bool assignable;
       bool declared;
+      bool predefined;
     } procedure;
   };
 } symbol;

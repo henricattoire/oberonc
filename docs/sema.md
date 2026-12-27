@@ -20,3 +20,9 @@ DIV and MOD behave like / and % in C.
 The asterisk in PROCEDURE* is an optional hint in the specification. It is accepted but not used. 
 This implementation considers every procedure declared at module scope to be assignable to variables
 and usable as a parameter to other functions.
+
+* Strings 
+
+Strings with one character (e.g., "a") are always a character constant, never a string. They cannot be
+assigned to, compared with or copied to an array of characters. Use an array of characters with size 1
+to denote such a string. 

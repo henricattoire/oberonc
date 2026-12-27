@@ -31,12 +31,19 @@ typedef struct forward_refs {
   size_t cap;
 } forward_refs;
 
+typedef struct predefined_procedure {
+  const char *name;
+  size_t args;
+  type *(*check)(ast_node *node);
+} predefined_procedure;
+
 typedef struct analyzer_ctx {
   // scope and modules
   scope *global_scope;
   scope *current_scope;
   module *current_module;
   hashmap_string *modules;
+  hashmap_string *predefined_procedures;
   bool panic;
   // meta information used during analysis
   symbol *current_procedure;
@@ -136,6 +143,26 @@ void declare_boolean_constant(const char *str, bool value) {
   sym->constant.value.boolean = value;
 }
 
+type *check_copy(ast_node *node);
+type *check_halt(ast_node *node);
+type *check_new(ast_node *node);
+
+predefined_procedure predefined_procedures[] = {
+    {"COPY", 2, check_copy},
+    {"HALT", 1, check_halt},
+    {"NEW", 1, check_new},
+    // TODO: add more
+};
+
+void declare_predefined_procedure(predefined_procedure *procedure) {
+  symbol *sym = declare(name_table_find(procedure->name), SYMBOL_PROCEDURE);
+  sym->procedure.assignable = false;
+  sym->procedure.declared = true;
+  sym->procedure.predefined = true;
+  hashmap_string_insert(analyzer.predefined_procedures, procedure->name,
+                        procedure);
+}
+
 void analyzer_init() {
   assert(analyzer.global_scope == NULL && analyzer.current_scope == NULL);
   // modules
@@ -157,7 +184,11 @@ void analyzer_init() {
   declare_boolean_constant("TRUE", true);
   declare_boolean_constant("FALSE", false);
   // procedures
-  // TODO: implement
+  analyzer.predefined_procedures = hashmap_string_init(NULL);
+  size_t n = sizeof(predefined_procedures) / sizeof(predefined_procedures[0]);
+  for (size_t i = 0; i < n; i++) {
+    declare_predefined_procedure(&predefined_procedures[i]);
+  }
   // add precompiled modules
   // TODO: implement
   analyzer.current_procedure = NULL;
@@ -171,6 +202,8 @@ void analyzer_free() {
   // scope and modules
   hashmap_string_free(analyzer.modules, module_free);
   analyzer.modules = NULL;
+  hashmap_string_free(analyzer.predefined_procedures, hashmap_value_free_none);
+  analyzer.predefined_procedures = NULL;
   analyzer.current_module = NULL;
   scope_free(analyzer.current_scope, true);
   analyzer.global_scope = NULL;
@@ -398,6 +431,10 @@ forward_ref *add_forward_ref(forward_ref_kind kind, ast_node *node) {
   return ref;
 }
 
+bool is_pointer_base_type(type *t) {
+  return t != NULL && (t->kind == TYPE_RECORD || t->kind == TYPE_ARRAY);
+}
+
 void resolve_pending_forward_refs(bool only_pointers) {
   assert(analyzer.current_scope != NULL);
   forward_refs *refs = &analyzer.pending_forward_refs;
@@ -422,6 +459,10 @@ void resolve_pending_forward_refs(bool only_pointers) {
             "pointer forward reference must be declared in same scope");
       } else {
         ref->pointer.type->pointer.type = sym->type;
+        if (sym->type != NULL && !is_pointer_base_type(sym->type)) {
+          analyzer_diagnostic(DIAGNOSTIC_ERROR, ref->node,
+                              "pointer base type must be a record or array");
+        }
       }
       break;
     case FORWARD_REF_PROCEDURE:
@@ -832,6 +873,10 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       forward_ref *ref = add_forward_ref(FORWARD_REF_POINTER, node);
       ref->pointer.type = result;
       ref->pointer.name = node->type.pointer->type.qualident->qualident.ident;
+    } else if (!is_pointer_base_type(result->pointer.type)) {
+      analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                          "pointer base type must be a record or array");
+      return NULL;
     }
     break;
   }
@@ -1204,6 +1249,78 @@ type *follow_selector_apply(ast_node *node, type *current_type, bool is_var) {
   }
 }
 
+bool is_character_array(type *t) {
+  return t != NULL && t->kind == TYPE_ARRAY && t->array.type != NULL &&
+         t->array.type->kind == TYPE_CHAR;
+}
+
+type *check_copy(ast_node *node) {
+  // COPY(x, v)
+  ast_node *x = node->selector_apply.args.data[0];
+  ast_node *v = node->selector_apply.args.data[1];
+  if (!is_value(x) || (!is_character_array(x->sema.type) &&
+                       !verify_type(x, TYPE_STRING, TYPE_STRING))) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "COPY(x, v) requires x to be a character array or "
+                        "string");
+    return NULL;
+  }
+  if (!is_variable_designator(v) || !is_character_array(v->sema.type)) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "COPY(x, v) requires v to be a variable of character "
+                        "array type");
+    return NULL;
+  }
+  return type_init(TYPE_VOID);
+}
+
+type *check_halt(ast_node *node) {
+  // HALT(x)
+  constant x = {0};
+  if (!evaluate_constant(node->selector_apply.args.data[0], &x) ||
+      x.kind != CONSTANT_INTEGER) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "HALT(x) requires x to be an integer constant");
+    return NULL;
+  }
+  return type_init(TYPE_VOID);
+}
+
+type *check_new(ast_node *node) {
+  // NEW(v)
+  ast_node *v = node->selector_apply.args.data[0];
+  if (!is_variable_designator(v) ||
+      !verify_type(v, TYPE_POINTER, TYPE_POINTER)) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "NEW(v) requires v to be a variable of pointer type");
+    return NULL;
+  }
+  return type_init(TYPE_VOID);
+}
+
+type *follow_selector_apply_predefined(ast_node *node, symbol *sym) {
+  if (node->kind != AST_NODE_SELECTOR_APPLY) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "predefined procedure '%s' can only be called",
+                        sym->ident);
+    return NULL;
+  }
+  predefined_procedure *procedure = (predefined_procedure *)hashmap_string_find(
+      analyzer.predefined_procedures, sym->ident);
+  assert(procedure != NULL);
+  ast_nodes args = node->selector_apply.args;
+  if (args.len != procedure->args) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "procedure call got %zu arguments, expected %zu",
+                        args.len, procedure->args);
+    return NULL;
+  }
+  for (size_t i = 0; i < args.len; i++) {
+    analyze_expr(args.data[i]);
+  }
+  return procedure->check(node);
+}
+
 type *find_field(type *t, name *name) {
   type *result = (type *)hashmap_string_find(t->record.public_fields, name);
   if (result == NULL &&
@@ -1216,6 +1333,9 @@ type *find_field(type *t, name *name) {
 type *follow_selector_field(ast_node *node, type *current_type) {
   // verify that current type is record
   type *record_type = maybe_deref(current_type);
+  if (record_type == NULL) {
+    return NULL;
+  }
   if (record_type->kind != TYPE_RECORD) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "r.f requires a record type");
     return NULL;
@@ -1241,6 +1361,9 @@ type *follow_selector_index(ast_node *node, type *current_type) {
   // A[E1, E2, .., En] stands for A[E1][E2]...[En]
   type *next_type = maybe_deref(current_type);
   for (size_t i = 0; i < node->selector_index.i.len; i++) {
+    if (next_type == NULL) {
+      return NULL;
+    }
     if (next_type->kind != TYPE_ARRAY) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                           "A[E] requires an array type");
@@ -1786,6 +1909,13 @@ void analyze_designator(ast_node *node) {
   }
   type *type = sym->type;
   bool is_var = sym->kind == SYMBOL_PARAMETER && sym->parameter.variable;
+  // NOTE: predefined procedures have no type, follow before loop
+  if (sym->kind == SYMBOL_PROCEDURE && sym->procedure.predefined &&
+      idx < node->designator.selectors.len) {
+    type = follow_selector_apply_predefined(
+        node->designator.selectors.data[idx], sym);
+    idx += 1;
+  }
   while (idx < node->designator.selectors.len && type != NULL) {
     ast_node *selector = node->designator.selectors.data[idx];
     switch (selector->kind) {

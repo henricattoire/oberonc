@@ -1100,16 +1100,15 @@ static char *test_analyze_expr() {
   type *integer = lookup_global_scope("INTEGER")->type;
   type *boolean = lookup_global_scope("BOOLEAN")->type;
   type *character = lookup_global_scope("CHAR")->type;
-  type *pi = test_analyzer_create_pointer_type(integer);
-  type *arr = test_analyzer_create_array_type(pi, 10);
   type *ra =
       test_analyzer_create_record_type(1, C("x"), T(integer), B(true), NULL);
   type *rb =
       test_analyzer_create_record_type(1, C("y"), T(integer), B(true), ra);
   type *pra = test_analyzer_create_pointer_type(ra);
+  type *arr = test_analyzer_create_array_type(pra, 10);
   type *proc =
       test_analyzer_create_procedure_type(1, T(integer), B(true), character);
-  test_analyzer_declare_variable("a", pi);
+  test_analyzer_declare_variable("a", pra);
   test_analyzer_declare_variable("b", arr);
   test_analyzer_declare_variable("c", ra);
   test_analyzer_declare_variable("d", proc);
@@ -1134,12 +1133,12 @@ static char *test_analyze_expr() {
   mu_check(test_analyzer_analyze_expr("a", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type == node->sema.type);
-  mu_check(test_analyzer_assert_pointer(node->sema.type, TYPE_INTEGER));
+  mu_check(test_analyzer_assert_pointer(node->sema.type, TYPE_RECORD));
   mu_check(test_analyzer_analyze_expr("a^", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
-  mu_check(test_analyzer_assert_pointer(node->sema.symbol->type, TYPE_INTEGER));
-  mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
+  mu_check(test_analyzer_assert_pointer(node->sema.symbol->type, TYPE_RECORD));
+  mu_check(test_analyzer_assert_type(node->sema.type, TYPE_RECORD));
   mu_check(test_analyzer_analyze_expr("b[3]", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
@@ -1151,7 +1150,7 @@ static char *test_analyze_expr() {
   mu_assert(node->sema.symbol->type != node->sema.type);
   mu_check(
       test_analyzer_assert_array(node->sema.symbol->type, TYPE_POINTER, 10));
-  mu_check(test_analyzer_assert_type(node->sema.type, TYPE_INTEGER));
+  mu_check(test_analyzer_assert_type(node->sema.type, TYPE_RECORD));
   mu_check(test_analyzer_analyze_expr("c.x", &node, 0));
   mu_assert(node->sema.symbol != NULL);
   mu_assert(node->sema.symbol->type != node->sema.type);
@@ -1227,8 +1226,9 @@ static char *test_analyze_stmt() {
   test_analyzer_start("Statement");
   type *integer = lookup_global_scope("INTEGER")->type;
   type *boolean = lookup_global_scope("BOOLEAN")->type;
-  type *pi = test_analyzer_create_pointer_type(integer);
-  type *arr = test_analyzer_create_array_type(pi, 10);
+  type *ai = test_analyzer_create_array_type(integer, 3);
+  type *pai = test_analyzer_create_pointer_type(ai);
+  type *arr = test_analyzer_create_array_type(pai, 10);
   type *ra =
       test_analyzer_create_record_type(1, C("x"), T(integer), B(true), NULL);
   type *rb =
@@ -1237,7 +1237,7 @@ static char *test_analyze_stmt() {
   type *prb = test_analyzer_create_pointer_type(rb);
   type *proc = test_analyzer_create_procedure_type(1, T(integer), B(true),
                                                    type_init(TYPE_VOID));
-  test_analyzer_declare_variable("a", pi);
+  test_analyzer_declare_variable("a", pai);
   test_analyzer_declare_variable("b", arr);
   test_analyzer_declare_variable("c", ra);
   test_analyzer_declare_variable("d", proc);
@@ -1302,6 +1302,30 @@ static char *test_analyze_stmt() {
   return 0;
 }
 
+static char *test_analyze_predefined_procedures() {
+  // start test and create test variables, types
+  ast_node *node = NULL;
+  test_analyzer_start("Predefined");
+  type *integer = lookup_global_scope("INTEGER")->type;
+  type *character = lookup_global_scope("CHAR")->type;
+  type *str = test_analyzer_create_array_type(character, 5);
+  test_analyzer_declare_variable("a", integer);
+  test_analyzer_declare_variable("b", str);
+  test_analyzer_declare_variable("c", test_analyzer_create_pointer_type(str));
+  // COPY
+  mu_check(test_analyzer_analyze_stmt("COPY(\"text\", b)", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("COPY(b, \"text\")", &node, 1));
+  // HALT
+  mu_check(test_analyzer_analyze_stmt("HALT(2 * 3)", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("HALT(a)", &node, 1));
+  // NEW
+  mu_check(test_analyzer_analyze_stmt("NEW(c)", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("NEW(a)", &node, 1));
+  // end test
+  test_analyzer_node_end(node);
+  return 0;
+}
+
 static char *test_analyze_declaration() {
   ast_nodes nodes = {0};
   symbol *sym = NULL;
@@ -1329,6 +1353,8 @@ static char *test_analyze_declaration() {
                                        lookup_current_scope("e")->type));
   mu_check(test_analyzer_analyze_decl("TYPE g = a;", &nodes, 1));
   mu_check(test_analyzer_analyze_decl("TYPE h = ARRAY 0 OF CHAR;", &nodes, 1));
+  mu_check(
+      test_analyzer_analyze_decl("TYPE pi = POINTER TO INTEGER;", &nodes, 1));
   // type; recursive through forward pointer (resolved by procedure)
   mu_check(test_analyzer_analyze_decl(
       "TYPE q = POINTER TO r; r = RECORD next: q END;"
@@ -1361,6 +1387,15 @@ static char *test_analyze_declaration() {
                                       &nodes, 1));
   mu_check(test_analyzer_analyze_decl(
       "PROCEDURE^ p(); PROCEDURE p(x: CHAR); END p;", &nodes, 1));
+  // procedure hides predefined procedure
+  mu_check(test_analyzer_analyze_decl("PROCEDURE NEW(x: INTEGER); END NEW;"
+                                      "PROCEDURE ab(); BEGIN NEW(1) END ab;",
+                                      &nodes, 0));
+  // unresolved pointer
+  mu_check(test_analyzer_analyze_decl(
+      "VAR ah: POINTER TO unknown;"
+      "PROCEDURE ai(); BEGIN ah.x := 1; ah[0] := 1 END ai;",
+      &nodes, 3));
   // end test
   test_analyzer_nodes_end(&nodes);
   return 0;
@@ -1438,21 +1473,18 @@ static char *test_analyze_module() {
   ast_node *node = NULL;
   test_analyzer_start(NULL);
   mu_check(test_analyzer_analyze_module("./examples/test/Figures.Mod", &node));
-  // TODO: test
   test_analyzer_node_end(node);
   return 0;
 }
 
 static char *test_analyze_modules() {
-  // TODO: Rectangles uses predefined procedure NEW
-  // ast_nodes nodes = {0};
-  // da_append(&nodes, NULL);
-  // da_append(&nodes, NULL);
-  // char *modules[] = {"./examples/test/Figures.Mod",
-  //                    "./examples/test/Rectangles.Mod"};
-  // mu_check(test_analyzer_analyze_modules(2, modules, &nodes));
-  // // TODO: test
-  // test_analyzer_nodes_end(&nodes);
+  ast_nodes nodes = {0};
+  da_append(&nodes, NULL);
+  da_append(&nodes, NULL);
+  char *modules[] = {"./examples/test/Figures.Mod",
+                     "./examples/test/Rectangles.Mod"};
+  mu_check(test_analyzer_analyze_modules(2, modules, &nodes));
+  ast_nodes_free(nodes);
   return 0;
 }
 
@@ -1460,6 +1492,7 @@ static char *sema_testsuite() {
   printf("SUITE semantic analyzer\n");
   mu_run_test(test_analyze_expr);
   mu_run_test(test_analyze_stmt);
+  mu_run_test(test_analyze_predefined_procedures);
   mu_run_test(test_analyze_declaration);
   mu_run_test(test_analyze_import);
   mu_run_test(test_analyzer_sort_modules);

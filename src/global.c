@@ -202,7 +202,7 @@ void type_free(type *type) {
 }
 
 type *type_init(type_kind kind) {
-  type *t = malloc(sizeof(type));
+  type *t = calloc(1, sizeof(type));
   assert(t != NULL);
   t->kind = kind;
   t->name = NULL;
@@ -305,7 +305,7 @@ const char *type_str(type *type) {
 symbols symbol_arena = {0};
 
 symbol *symbol_init(name *ident, symbol_kind kind, type *type) {
-  symbol *s = malloc(sizeof(symbol));
+  symbol *s = calloc(1, sizeof(symbol));
   assert(s != NULL);
   s->ident = ident;
   s->kind = kind;
