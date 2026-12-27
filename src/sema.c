@@ -31,12 +31,6 @@ typedef struct forward_refs {
   size_t cap;
 } forward_refs;
 
-typedef struct predefined_procedure {
-  const char *name;
-  size_t args;
-  type *(*check)(ast_node *node);
-} predefined_procedure;
-
 typedef struct analyzer_ctx {
   // scope and modules
   scope *global_scope;
@@ -143,24 +137,13 @@ void declare_boolean_constant(const char *str, bool value) {
   sym->constant.value.boolean = value;
 }
 
-type *check_copy(ast_node *node);
-type *check_halt(ast_node *node);
-type *check_new(ast_node *node);
-
-predefined_procedure predefined_procedures[] = {
-    {"COPY", 2, check_copy},
-    {"HALT", 1, check_halt},
-    {"NEW", 1, check_new},
-    // TODO: add more
-};
-
-void declare_predefined_procedure(predefined_procedure *procedure) {
-  symbol *sym = declare(name_table_find(procedure->name), SYMBOL_PROCEDURE);
+void declare_predefined_procedure(const char *str,
+                                  type *(*check)(ast_node *node)) {
+  symbol *sym = declare(name_table_find(str), SYMBOL_PROCEDURE);
   sym->procedure.assignable = false;
   sym->procedure.declared = true;
   sym->procedure.predefined = true;
-  hashmap_string_insert(analyzer.predefined_procedures, procedure->name,
-                        procedure);
+  hashmap_string_insert(analyzer.predefined_procedures, str, check);
 }
 
 void analyzer_init() {
@@ -185,10 +168,9 @@ void analyzer_init() {
   declare_boolean_constant("FALSE", false);
   // procedures
   analyzer.predefined_procedures = hashmap_string_init(NULL);
-  size_t n = sizeof(predefined_procedures) / sizeof(predefined_procedures[0]);
-  for (size_t i = 0; i < n; i++) {
-    declare_predefined_procedure(&predefined_procedures[i]);
-  }
+  declare_predefined_procedure("COPY", check_copy);
+  declare_predefined_procedure("HALT", check_halt);
+  declare_predefined_procedure("NEW", check_new);
   // add precompiled modules
   // TODO: implement
   analyzer.current_procedure = NULL;
@@ -1254,8 +1236,25 @@ bool is_character_array(type *t) {
          t->array.type->kind == TYPE_CHAR;
 }
 
+bool check_args(ast_node *node, size_t expected) {
+  ast_nodes args = node->selector_apply.args;
+  if (args.len != expected) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                        "procedure call got %zu arguments, expected %zu",
+                        args.len, expected);
+    return false;
+  }
+  for (size_t i = 0; i < args.len; i++) {
+    analyze_expr(args.data[i]);
+  }
+  return true;
+}
+
 type *check_copy(ast_node *node) {
   // COPY(x, v)
+  if (!check_args(node, 2)) {
+    return NULL;
+  }
   ast_node *x = node->selector_apply.args.data[0];
   ast_node *v = node->selector_apply.args.data[1];
   if (!is_value(x) || (!is_character_array(x->sema.type) &&
@@ -1276,6 +1275,9 @@ type *check_copy(ast_node *node) {
 
 type *check_halt(ast_node *node) {
   // HALT(x)
+  if (!check_args(node, 1)) {
+    return NULL;
+  }
   constant x = {0};
   if (!evaluate_constant(node->selector_apply.args.data[0], &x) ||
       x.kind != CONSTANT_INTEGER) {
@@ -1288,6 +1290,9 @@ type *check_halt(ast_node *node) {
 
 type *check_new(ast_node *node) {
   // NEW(v)
+  if (!check_args(node, 1)) {
+    return NULL;
+  }
   ast_node *v = node->selector_apply.args.data[0];
   if (!is_variable_designator(v) ||
       !verify_type(v, TYPE_POINTER, TYPE_POINTER)) {
@@ -1305,20 +1310,10 @@ type *follow_selector_apply_predefined(ast_node *node, symbol *sym) {
                         sym->ident);
     return NULL;
   }
-  predefined_procedure *procedure = (predefined_procedure *)hashmap_string_find(
-      analyzer.predefined_procedures, sym->ident);
-  assert(procedure != NULL);
-  ast_nodes args = node->selector_apply.args;
-  if (args.len != procedure->args) {
-    analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
-                        "procedure call got %zu arguments, expected %zu",
-                        args.len, procedure->args);
-    return NULL;
-  }
-  for (size_t i = 0; i < args.len; i++) {
-    analyze_expr(args.data[i]);
-  }
-  return procedure->check(node);
+  type *(*check)(ast_node *node) =
+      hashmap_string_find(analyzer.predefined_procedures, sym->ident);
+  assert(check != NULL);
+  return check(node);
 }
 
 type *find_field(type *t, name *name) {

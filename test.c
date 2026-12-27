@@ -1315,12 +1315,15 @@ static char *test_analyze_predefined_procedures() {
   // COPY
   mu_check(test_analyzer_analyze_stmt("COPY(\"text\", b)", &node, 0));
   mu_check(test_analyzer_analyze_stmt("COPY(b, \"text\")", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("COPY(b)", &node, 1));
   // HALT
   mu_check(test_analyzer_analyze_stmt("HALT(2 * 3)", &node, 0));
   mu_check(test_analyzer_analyze_stmt("HALT(a)", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("HALT(1, 2)", &node, 1));
   // NEW
   mu_check(test_analyzer_analyze_stmt("NEW(c)", &node, 0));
   mu_check(test_analyzer_analyze_stmt("NEW(a)", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("NEW(c, c)", &node, 1));
   // end test
   test_analyzer_node_end(node);
   return 0;
