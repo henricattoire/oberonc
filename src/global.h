@@ -86,15 +86,13 @@ typedef struct type {
       struct type *return_type;
     } procedure;
   };
-
-  uint16_t refcount;
 } type;
 
 const char *type_str(type *type);
 
 type *type_init(type_kind kind);
-type *type_use(type *type);
-void type_free(type *type);
+
+void type_list_free();
 
 typedef enum {
   CONSTANT_INVALID,

@@ -89,10 +89,14 @@ char next_char() {
 
 void retract(int n) {
   int i = get_buffer_index(bp.forward);
-  // update forward ptr
-  bp.forward -= n;
-  if (bp.forward < &bp.buffer[0]) {
-    bp.forward += BUFFER_PAIR_SIZE;
+  // update forward ptr, skip sentinals
+  for (int k = 0; k < n; k++) {
+    if (bp.forward == &bp.buffer[0]) {
+      bp.forward = &bp.buffer[BUFFER_PAIR_SIZE - 1];
+    } else if (bp.forward == &bp.buffer[BUFFER_SIZE + 1]) {
+      bp.forward = &bp.buffer[BUFFER_SIZE];
+    }
+    bp.forward--;
   }
   // mark old buffer as dirty if needed
   int j = get_buffer_index(bp.forward);
@@ -333,9 +337,15 @@ char *get_lexeme() {
     int n = (int)(bp.forward - bp.lexeme_begin);
     lexeme = (char *)malloc((n + 1) * sizeof(char));
     assert(lexeme != NULL);
-    // copy n characters starting at lexeme begin and null terminate
-    memcpy(lexeme, bp.lexeme_begin, n * sizeof(char));
-    lexeme[n] = '\0';
+    // copy characters starting at lexeme begin, skip sentinal if lexeme spans
+    // both buffers, and null terminate
+    int j = 0;
+    for (int i = 0; i < n; i++) {
+      if (bp.lexeme_begin[i] != SENTINAL) {
+        lexeme[j++] = bp.lexeme_begin[i];
+      }
+    }
+    lexeme[j] = '\0';
   } else if (bp.lexeme_begin > bp.forward) {
     // wrap around first buffer of buffer pair
     int a = (int)(bp.forward - &bp.buffer[0]);
@@ -495,7 +505,13 @@ void lexer_diagnostic(diagnostic_kind kind, const char *fmt, ...) {
 
 int fail(int state) {
   if (bp.lexeme_begin < bp.forward) {
-    retract((int)(bp.forward - bp.lexeme_begin));
+    int n = (int)(bp.forward - bp.lexeme_begin);
+    // don't count sentinal if lexeme spans both buffers
+    if (bp.lexeme_begin <= &bp.buffer[BUFFER_SIZE] &&
+        &bp.buffer[BUFFER_SIZE] < bp.forward) {
+      n -= 1;
+    }
+    retract(n);
   } else if (bp.lexeme_begin > bp.forward) {
     // wrap around first buffer of buffer pair
     int a = (int)(bp.forward - &bp.buffer[0]);

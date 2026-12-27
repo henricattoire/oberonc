@@ -50,6 +50,7 @@ int main(int argc, char *argv[]) {
       print_ast_node(mods.data[i], 0);
     }
     print_diagnostics();
+    ast_nodes_free(mods);
     break;
   }
   case 3: // SEMANTIC ANALZYER
@@ -61,10 +62,16 @@ int main(int argc, char *argv[]) {
       print_ast_node(mods.data[i], 0);
     }
     print_diagnostics();
+    ast_nodes_free(mods);
     break;
   }
   }
 
+  // cleanup
+  if (filenames.data) {
+    free(filenames.data);
+  }
+  type_list_free();
   name_table_free();
   return 0;
 }

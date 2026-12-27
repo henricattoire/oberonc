@@ -230,7 +230,7 @@ type *get_basic_type(type_kind type) {
     break;
   }
   assert(sym != NULL);
-  return type_use(sym->type);
+  return sym->type;
 }
 
 type *get_numeric_type(ast_node *node, bool force_real) {
@@ -318,7 +318,7 @@ void declare_parameters(ast_node *parameters, type *t) {
     }
     symbol *param =
         declare(parameter->formal_parameter.ident, SYMBOL_PARAMETER);
-    param->type = type_use(t->procedure.args.data[i]);
+    param->type = t->procedure.args.data[i];
     param->parameter.variable = parameter->formal_parameter.variable;
   }
 }
@@ -430,7 +430,7 @@ void resolve_pending_forward_refs(bool only_pointers) {
             DIAGNOSTIC_ERROR, ref->node,
             "pointer forward reference must be declared in same scope");
       } else {
-        ref->pointer.type->pointer.type = type_use(sym->type);
+        ref->pointer.type->pointer.type = sym->type;
       }
       break;
     case FORWARD_REF_PROCEDURE:
@@ -767,7 +767,7 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       return NULL;
     }
     if (sym != NULL) {
-      result = type_use(sym->type);
+      result = sym->type;
     }
     break;
   }
@@ -783,7 +783,6 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
           c.value.integer <= 0) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, expr,
                             "array size must be a constant positive integer");
-        type_free(result);
         return NULL;
       }
       if (c.value.integer == 0) {
@@ -802,7 +801,6 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     current->array.type = get_type(node->type.array.type, false);
     // invalid element type
     if (current->array.type == NULL) {
-      type_free(result);
       result = NULL;
     }
     break;
@@ -838,7 +836,6 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
         analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                             "pointer forward reference must be an identifier "
                             "declared in the same scope");
-        type_free(result);
         return NULL;
       }
       forward_ref *ref = add_forward_ref(FORWARD_REF_POINTER, node);
@@ -1058,6 +1055,10 @@ bool is_assignment_compatible(type *dst, type *src) {
   }
   if (dst->kind == TYPE_RECORD && src->kind == TYPE_RECORD) {
     return is_extension_of(src, dst);
+  }
+  if (dst->kind == TYPE_POINTER && src->kind == TYPE_POINTER &&
+      is_extension_of(src, dst)) {
+    return true;
   }
   if (src->kind == TYPE_NIL &&
       (dst->kind == TYPE_POINTER || dst->kind == TYPE_PROCEDURE)) {
@@ -1325,6 +1326,7 @@ void analyze_declaration(ast_node *node) {
     analyzer_diagnostic(
         DIAGNOSTIC_ERROR, node,
         "identifier '%s' cannot be declared twice in same scope", name);
+    analyzer.panic = false;
     return;
   }
   // declare, export and use symbol
@@ -1337,7 +1339,7 @@ void analyze_declaration(ast_node *node) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, expr,
                           "constant expression expected");
     }
-    sym->type = type_use(expr->sema.type);
+    sym->type = expr->sema.type;
     break;
   }
   case AST_DECLARATION_TYPE: {
@@ -1361,7 +1363,7 @@ void analyze_declaration(ast_node *node) {
     type *t = get_type(signature, false);
     if (sym == NULL) {
       sym = declare(name, SYMBOL_PROCEDURE);
-      sym->type = type_use(t);
+      sym->type = t;
     } else if (!is_equal_type(t, sym->type)) {
       analyzer_diagnostic(
           DIAGNOSTIC_ERROR, node,
@@ -1395,7 +1397,6 @@ void analyze_declaration(ast_node *node) {
     }
     analyzer.current_procedure = enclosing;
     analyzer.current_procedure_has_return = enclosing_has_return;
-    type_free(t);
     scope_pop();
     break;
   }
@@ -1417,7 +1418,7 @@ void analyze_declaration(ast_node *node) {
     }
   }
   node->sema.symbol = symbol_use(sym);
-  node->sema.type = type_use(sym->type);
+  node->sema.type = sym->type;
   analyzer.panic = false;
 }
 
@@ -1597,7 +1598,7 @@ void analyze_qualident(ast_node *node) {
     return;
   }
   node->sema.symbol = symbol_use(sym);
-  node->sema.type = type_use(sym->type);
+  node->sema.type = sym->type;
 }
 
 void analyze_with_stmt(ast_node *node) {
@@ -1779,7 +1780,7 @@ void analyze_designator(ast_node *node) {
     }
     idx += 1;
   }
-  node->sema.type = type_use(type);
+  node->sema.type = type;
 }
 
 void analyze_oper(ast_node *node) {

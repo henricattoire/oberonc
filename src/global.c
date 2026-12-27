@@ -2,6 +2,7 @@
 #include "global.h"
 #include "containers.h"
 #include "str.h"
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -178,66 +179,45 @@ name *name_table_find(const char *lexeme) {
 
 // types
 
+types type_list = {0};
+
+void type_free(type *type) {
+  switch (type->kind) {
+  case TYPE_RECORD:
+    hashmap_string_free(type->record.public_fields, hashmap_value_free_none);
+    hashmap_string_free(type->record.private_fields, hashmap_value_free_none);
+    break;
+  case TYPE_PROCEDURE:
+    if (type->procedure.args.data) {
+      free(type->procedure.args.data);
+    }
+    if (type->procedure.is_variable.data) {
+      free(type->procedure.is_variable.data);
+    }
+    break;
+  default:
+    break;
+  }
+  free(type);
+}
+
+void type_list_free() {
+  for (size_t i = 0; i < type_list.len; i++) {
+    type_free(type_list.data[i]);
+  }
+  if (type_list.data) {
+    free(type_list.data);
+  }
+  type_list = (types){0};
+}
+
 type *type_init(type_kind kind) {
   type *t = malloc(sizeof(type));
   assert(t != NULL);
   t->kind = kind;
   t->name = NULL;
-  t->refcount = 1;
+  da_append(&type_list, t);
   return t;
-}
-
-type *type_use(type *type) {
-  if (type != NULL) {
-    type->refcount += 1;
-  }
-  return type;
-}
-
-void record_field_free(void *value) {
-  type *t = (type *)value;
-  if (!t) {
-    return;
-  }
-  type_free(t);
-}
-
-void type_free(type *type) {
-  if (type == NULL) {
-    return;
-  }
-  assert(type->refcount > 0);
-  if (--type->refcount == 0) {
-    switch (type->kind) {
-    case TYPE_ARRAY:
-    case TYPE_STRING:
-      type_free(type->array.type);
-      break;
-    case TYPE_RECORD:
-      hashmap_string_free(type->record.public_fields, record_field_free);
-      hashmap_string_free(type->record.private_fields, record_field_free);
-      type_free(type->record.base);
-      break;
-    case TYPE_POINTER:
-      type_free(type->pointer.type);
-      break;
-    case TYPE_PROCEDURE:
-      for (size_t i = 0; i < type->procedure.args.len; i++) {
-        type_free(type->procedure.args.data[i]);
-      }
-      if (type->procedure.args.len > 0) {
-        free(type->procedure.args.data);
-      }
-      if (type->procedure.is_variable.len > 0) {
-        free(type->procedure.is_variable.data);
-      }
-      type_free(type->procedure.return_type);
-      break;
-    default:
-      break;
-    }
-    free(type);
-  }
 }
 
 static void type_append(char *buf, type *type) {
@@ -351,7 +331,6 @@ void symbol_free(symbol *symbol) {
   }
   assert(symbol->refcount > 0);
   if (--symbol->refcount == 0) {
-    type_free(symbol->type);
     free(symbol);
   }
 }

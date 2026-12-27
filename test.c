@@ -826,10 +826,15 @@ static char *assert_node_module(ast_node *node, const char *name, uint imports,
 
 static char *test_parser_module() {
   ast_node *node = NULL;
-  mu_check(
-      test_parse_node_start("./examples/trees.Mod", true, parse_module, &node));
+  mu_check(test_parse_node_start("./examples/test/Figures.Mod", true,
+                                 parse_module, &node));
   mu_assert(node != NULL);
-  mu_check(assert_node_module(node, "Trees", 0, 6, 3));
+  mu_check(assert_node_module(node, "Figures", 0, 18, 2));
+  test_parse_node_end(node);
+  mu_check(test_parse_node_start("./examples/test/Rectangles.Mod", true,
+                                 parse_module, &node));
+  mu_assert(node != NULL);
+  mu_check(assert_node_module(node, "Rectangles", 1, 17, 3));
   test_parse_node_end(node);
   return 0;
 }
@@ -954,15 +959,57 @@ static char *test_analyzer_analyze_stmt(char *source_code, ast_node **node,
   return 0;
 }
 
+static char *test_analyzer_analyze_decl(char *source_code, ast_nodes *nodes,
+                                        size_t expected_diagnostics) {
+  for (size_t i = 0; i < nodes->len; i++) {
+    ast_node_free(nodes->data[i]);
+  }
+  if (nodes->data) {
+    free(nodes->data);
+  }
+  nodes->data = NULL;
+  nodes->len = 0;
+  nodes->cap = 0;
+  mu_check(
+      test_parse_nodes_start(source_code, parse_declaration_sequence, nodes));
+  for (size_t i = 0; i < nodes->len; i++) {
+    analyze_declaration(nodes->data[i]);
+  }
+  mu_assert(get_diagnostics().len == expected_diagnostics);
+  clear_diagnostics();
+  return 0;
+}
+
+static char *test_analyzer_analyze_module(char *filename, ast_node **node) {
+  mu_check(test_parse_node_start(filename, true, parse_module, node));
+  analyze_module(*node);
+  mu_assert(get_diagnostics().len == 0);
+  clear_diagnostics();
+  return 0;
+}
+
+static char *test_analyzer_analyze_modules(size_t n, char **filenames,
+                                           ast_nodes *nodes) {
+  for (size_t i = 0; i < n; i++) {
+    mu_check(test_parse_node_start(filenames[i], true, parse_module,
+                                   &nodes->data[i]));
+  }
+  analyze_modules(nodes);
+  print_diagnostics();
+  mu_assert(get_diagnostics().len == 0);
+  clear_diagnostics();
+  return 0;
+}
+
 type *test_analyzer_create_pointer_type(type *t) {
   type *res = type_init(TYPE_POINTER);
-  res->pointer.type = type_use(t);
+  res->pointer.type = t;
   return res;
 }
 
 type *test_analyzer_create_array_type(type *t, int size) {
   type *res = type_init(TYPE_ARRAY);
-  res->array.type = type_use(t);
+  res->array.type = t;
   res->array.size = size;
   return res;
 }
@@ -976,14 +1023,13 @@ type *test_analyzer_create_record_type(size_t n, char *fieldnames[],
   res->record.private_fields = hashmap_string_init(NULL);
   for (size_t i = 0; i < n; i++) {
     if (exported[i]) {
-      hashmap_string_insert(res->record.public_fields, fieldnames[i],
-                            type_use(types[i]));
+      hashmap_string_insert(res->record.public_fields, fieldnames[i], types[i]);
     } else {
       hashmap_string_insert(res->record.private_fields, fieldnames[i],
-                            type_use(types[i]));
+                            types[i]);
     }
   }
-  res->record.base = type_use(base);
+  res->record.base = base;
   return res;
 }
 
@@ -994,21 +1040,21 @@ type *test_analyzer_create_procedure_type(size_t n, type *args[],
   res->procedure.args = (types){0};
   res->procedure.is_variable = (bools){0};
   for (size_t i = 0; i < n; i++) {
-    da_append(&res->procedure.args, type_use(args[i]));
+    da_append(&res->procedure.args, args[i]);
     da_append(&res->procedure.is_variable, is_variable[i]);
   }
-  res->procedure.return_type = type_use(return_type);
+  res->procedure.return_type = return_type;
   return res;
 }
 
 void test_analyzer_declare_variable(char *name, type *type) {
   symbol *sym = declare(name, SYMBOL_VARIABLE);
-  sym->type = type_use(type);
+  sym->type = type;
 }
 
 void test_analyzer_declare_type(char *name, type *type) {
   symbol *sym = declare(name, SYMBOL_TYPE);
-  sym->type = type_use(type);
+  sym->type = type;
 }
 
 ast_nodes ast_synthesize_imports(size_t count, ...) {
@@ -1171,12 +1217,6 @@ static char *test_analyze_expr() {
   mu_check(test_analyzer_analyze_expr("{\"a\"..\"h\"}", &node, 1));
   // end test
   test_analyzer_node_end(node);
-  type_free(pi);
-  type_free(arr);
-  type_free(ra);
-  type_free(rb);
-  type_free(pra);
-  type_free(proc);
   return 0;
 }
 
@@ -1204,10 +1244,12 @@ static char *test_analyze_stmt() {
   test_analyzer_declare_variable("f", integer);
   test_analyzer_declare_variable("g", pra);
   test_analyzer_declare_type("h", prb);
+  test_analyzer_declare_variable("i", prb);
   // assignment
   mu_check(test_analyzer_analyze_stmt("f := 3", &node, 0));
   mu_check(test_analyzer_analyze_stmt("e := TRUE = TRUE", &node, 0));
   mu_check(test_analyzer_analyze_stmt("d := d", &node, 0));
+  mu_check(test_analyzer_analyze_stmt("g := i", &node, 0));
   mu_check(test_analyzer_analyze_stmt("b := c", &node, 1));
   // procedure call
   mu_check(test_analyzer_analyze_stmt("d(f)", &node, 0));
@@ -1251,18 +1293,70 @@ static char *test_analyze_stmt() {
   // N/A
   // end test
   test_analyzer_node_end(node);
-  type_free(pi);
-  type_free(arr);
-  type_free(ra);
-  type_free(rb);
-  type_free(pra);
-  type_free(prb);
-  type_free(proc);
   return 0;
 }
 
 static char *test_analyze_declaration() {
-  // TODOO: test
+  ast_nodes nodes = {0};
+  symbol *sym = NULL;
+  test_analyzer_start("Declaration");
+  // const
+  mu_check(test_analyzer_analyze_decl("CONST a = 2; b* = a * 3;", &nodes, 0));
+  sym = lookup_current_scope("b");
+  mu_assert(sym != NULL && sym->kind == SYMBOL_CONSTANT);
+  mu_assert(sym->constant.kind == CONSTANT_INTEGER);
+  mu_assert(sym->constant.value.integer == 6);
+  mu_assert(lookup_module_scope("Declaration", "a") == NULL);
+  mu_assert(lookup_module_scope("Declaration", "b") == sym);
+  mu_check(test_analyzer_analyze_decl("CONST c = 1 DIV 0;", &nodes, 1));
+  mu_check(test_analyzer_analyze_decl("CONST a = 3;", &nodes, 1));
+  // type
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE d = ARRAY a OF CHAR; e = RECORD x: d END;"
+      "f = RECORD (e) y: INTEGER END;",
+      &nodes, 0));
+  sym = lookup_current_scope("d");
+  mu_assert(sym != NULL && sym->kind == SYMBOL_TYPE);
+  mu_check(test_analyzer_assert_array(sym->type, TYPE_CHAR, 2));
+  mu_check(test_analyzer_assert_record(lookup_current_scope("f")->type, 1,
+                                       C("y"),
+                                       lookup_current_scope("e")->type));
+  mu_check(test_analyzer_analyze_decl("TYPE g = a;", &nodes, 1));
+  mu_check(test_analyzer_analyze_decl("TYPE h = ARRAY 0 OF CHAR;", &nodes, 1));
+  // type; recursive through forward pointer (resolved by procedure)
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE q = POINTER TO r; r = RECORD next: q END;"
+      "PROCEDURE s(x: q): q; BEGIN RETURN x.next.next END s;",
+      &nodes, 0));
+  type *q = lookup_current_scope("q")->type;
+  type *r = lookup_current_scope("r")->type;
+  mu_assert(q->pointer.type == r);
+  mu_assert(hashmap_string_find(r->record.private_fields, "next") == q);
+  // var
+  mu_check(test_analyzer_analyze_decl("VAR i, j: f;", &nodes, 0));
+  sym = lookup_current_scope("j");
+  mu_assert(sym != NULL && sym->kind == SYMBOL_VARIABLE);
+  mu_assert(sym->type == lookup_current_scope("f")->type);
+  mu_check(test_analyzer_analyze_decl("VAR k: unknown;", &nodes, 1));
+  // procedure and forward procedure
+  mu_check(test_analyzer_analyze_decl(
+      "PROCEDURE^ l(x: INTEGER): INTEGER;"
+      "PROCEDURE m(): INTEGER; BEGIN RETURN l(1) END m;"
+      "PROCEDURE l(x: INTEGER): INTEGER; VAR y: INTEGER;"
+      "BEGIN y := x; RETURN y END l;",
+      &nodes, 0));
+  sym = lookup_current_scope("l");
+  mu_assert(sym != NULL && sym->kind == SYMBOL_PROCEDURE);
+  mu_assert(sym->procedure.declared);
+  mu_assert(lookup("x") == NULL && lookup("y") == NULL);
+  mu_check(
+      test_analyzer_analyze_decl("PROCEDURE n(): CHAR; END n;", &nodes, 1));
+  mu_check(test_analyzer_analyze_decl("PROCEDURE o(); BEGIN RETURN 1 END o;",
+                                      &nodes, 1));
+  mu_check(test_analyzer_analyze_decl(
+      "PROCEDURE^ p(); PROCEDURE p(x: CHAR); END p;", &nodes, 1));
+  // end test
+  test_analyzer_nodes_end(&nodes);
   return 0;
 }
 
@@ -1335,12 +1429,24 @@ static char *test_analyzer_sort_modules() {
 }
 
 static char *test_analyze_module() {
-  // TODOO: test
+  ast_node *node = NULL;
+  test_analyzer_start(NULL);
+  mu_check(test_analyzer_analyze_module("./examples/test/Figures.Mod", &node));
+  // TODO: test
+  test_analyzer_node_end(node);
   return 0;
 }
 
 static char *test_analyze_modules() {
-  // TODOO: test
+  // TODO: Rectangles uses predefined procedure NEW
+  // ast_nodes nodes = {0};
+  // da_append(&nodes, NULL);
+  // da_append(&nodes, NULL);
+  // char *modules[] = {"./examples/test/Figures.Mod",
+  //                    "./examples/test/Rectangles.Mod"};
+  // mu_check(test_analyzer_analyze_modules(2, modules, &nodes));
+  // // TODO: test
+  // test_analyzer_nodes_end(&nodes);
   return 0;
 }
 
@@ -1378,6 +1484,7 @@ int main() {
     }
     i++;
   }
+  type_list_free();
   name_table_free();
   if (i == test_suites_count) {
     printf("ALL TESTS PASSED\n");
