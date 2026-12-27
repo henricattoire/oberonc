@@ -65,15 +65,6 @@ void analyzer_diagnostic(diagnostic_kind kind, ast_node *node, const char *fmt,
 
 // utility functions
 
-void symbol_table_symbol_free(void *value) {
-  symbol *s = (symbol *)value;
-  if (!s) {
-    return;
-  }
-  // NOTE: if no ast node uses the symbol, symbol is freed here
-  symbol_free(s);
-}
-
 scope *scope_init() {
   scope *scp = malloc(sizeof(scope));
   assert(scp != NULL);
@@ -84,7 +75,7 @@ scope *scope_init() {
 }
 
 void scope_free(scope *scope, bool free_parent) {
-  hashmap_string_free(scope->symbol_table, symbol_table_symbol_free);
+  hashmap_string_free(scope->symbol_table, hashmap_value_free_none);
   if (free_parent && scope->parent) {
     scope_free(scope->parent, true);
   }
@@ -126,7 +117,7 @@ void module_free(void *value) {
   if (!m) {
     return;
   }
-  hashmap_string_free(m->exported_symbol_table, symbol_table_symbol_free);
+  hashmap_string_free(m->exported_symbol_table, hashmap_value_free_none);
   free(m);
   m = NULL;
 }
@@ -326,7 +317,7 @@ void declare_parameters(ast_node *parameters, type *t) {
 void export_symbol(symbol *symbol) {
   assert(symbol != NULL && analyzer.current_module != NULL);
   hashmap_string_insert(analyzer.current_module->exported_symbol_table,
-                        symbol->ident, symbol_use(symbol));
+                        symbol->ident, symbol);
 }
 
 bool visit_module(ast_node *v, ast_nodes *original, ast_nodes *visiting,
@@ -1090,12 +1081,20 @@ bool is_variable_designator(ast_node *node) {
          verify_symbol(final->selector_apply.args.data[0], SYMBOL_TYPE);
 }
 
-bool is_parameter_compatible(type *formal, ast_node *expr, bool var) {
-  type *actual = expr->sema.type;
-  // TODO: predefined procedures like MIN() and MAX() have types as arguments
-  if (verify_symbol(expr, SYMBOL_TYPE)) {
+bool is_value(ast_node *node) {
+  if (verify_symbol(node, SYMBOL_TYPE)) {
     return false;
   }
+  // NOTE: equal types mean that the procedure itself is used, not its result
+  if (verify_symbol(node, SYMBOL_PROCEDURE) &&
+      node->sema.type == node->sema.symbol->type) {
+    return node->sema.symbol->procedure.assignable;
+  }
+  return true;
+}
+
+bool is_parameter_compatible(type *formal, ast_node *expr, bool var) {
+  type *actual = expr->sema.type;
   if (var && !is_variable_designator(expr)) {
     return false;
   }
@@ -1181,6 +1180,12 @@ type *follow_selector_apply(ast_node *node, type *current_type, bool is_var) {
     for (size_t i = 0; i < current_type->procedure.args.len; i++) {
       ast_node *expr = node->selector_apply.args.data[i];
       analyze_expr(expr);
+      if (!is_value(expr)) {
+        analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                            "%s cannot be used as a value",
+                            symbol_str(expr->sema.symbol));
+        return NULL;
+      }
       if (!is_parameter_compatible(
               current_type->procedure.args.data[i], expr,
               current_type->procedure.is_variable.data[i])) {
@@ -1280,6 +1285,12 @@ void analyze_modules(ast_nodes *modules) {
 }
 
 void analyze_module(ast_node *module) {
+  if (hashmap_string_find(analyzer.modules, module->module.ident) != NULL) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, module, "duplicate module '%s'",
+                        module->module.ident);
+    analyzer.panic = false;
+    return;
+  }
   // create module ctx
   add_module(module->module.ident);
   // analyze module
@@ -1369,8 +1380,7 @@ void analyze_declaration(ast_node *node) {
           "procedure forward declaration must have the same type");
     }
     sym->procedure.declared = true;
-    sym->procedure.assignable =
-        node->declaration.procedure_declaration.assignable;
+    sym->procedure.assignable = analyzer.current_scope->depth == 1;
     // NOTE: procedure might use pointer types of enclosing scope
     resolve_pending_forward_refs(true);
     scope_push();
@@ -1403,7 +1413,7 @@ void analyze_declaration(ast_node *node) {
   case AST_DECLARATION_PROCEDURE_FORWARD:
     sym = declare(name, SYMBOL_PROCEDURE);
     sym->procedure.declared = false;
-    sym->procedure.assignable = false;
+    sym->procedure.assignable = analyzer.current_scope->depth == 1;
     sym->type = get_type(node->declaration.procedure_forward_declaration, true);
     forward_ref *ref = add_forward_ref(FORWARD_REF_PROCEDURE, node);
     ref->procedure = sym;
@@ -1417,7 +1427,7 @@ void analyze_declaration(ast_node *node) {
       export_symbol(sym);
     }
   }
-  node->sema.symbol = symbol_use(sym);
+  node->sema.symbol = sym;
   node->sema.type = sym->type;
   analyzer.panic = false;
 }
@@ -1431,6 +1441,11 @@ void analyze_assignment(ast_node *node) {
       !verify_symbol(v, SYMBOL_PARAMETER)) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "left side of assignment must be a variable");
+    return;
+  }
+  if (!is_value(e)) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "%s cannot be used as a value",
+                        symbol_str(e->sema.symbol));
     return;
   }
   if (!is_assignment_compatible(v->sema.type, e->sema.type)) {
@@ -1600,7 +1615,7 @@ void analyze_qualident(ast_node *node) {
                         prefix, dot, node->qualident.ident);
     return;
   }
-  node->sema.symbol = symbol_use(sym);
+  node->sema.symbol = sym;
   node->sema.type = sym->type;
 }
 
@@ -1644,7 +1659,6 @@ void analyze_exit_stmt(ast_node *node) {
 }
 
 void analyze_return_stmt(ast_node *node) {
-  analyzer.current_procedure_has_return = true;
   if (analyzer.current_procedure == NULL) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "RETURN statement outside of procedure");
@@ -1653,6 +1667,7 @@ void analyze_return_stmt(ast_node *node) {
     assert(analyzer.current_procedure->kind == SYMBOL_PROCEDURE);
     assert(analyzer.current_procedure->type->kind == TYPE_PROCEDURE);
   }
+  analyzer.current_procedure_has_return = true;
   analyze_expr(node->return_stmt.value);
   type *expected = analyzer.current_procedure->type->procedure.return_type;
   if (expected == NULL) {
@@ -1661,6 +1676,11 @@ void analyze_return_stmt(ast_node *node) {
   if (expected->kind == TYPE_VOID && node->return_stmt.value != NULL) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
                         "proper procedure requires void return statements");
+    return;
+  }
+  if (node->return_stmt.value != NULL && !is_value(node->return_stmt.value)) {
+    analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "%s cannot be used as a value",
+                        symbol_str(node->return_stmt.value->sema.symbol));
     return;
   }
   type *actual = NULL;
@@ -1757,7 +1777,7 @@ void analyze_designator(ast_node *node) {
     sym = module_sym;
     idx += 1;
   }
-  node->sema.symbol = symbol_use(sym);
+  node->sema.symbol = sym;
   // follow selectors and set type
   if (sym->kind <= SYMBOL_TYPE && node->designator.selectors.len > idx) {
     analyzer_diagnostic(DIAGNOSTIC_ERROR, node,

@@ -88,6 +88,11 @@ int get_current_column() {
 
 hashmap_string *name_table = NULL;
 
+void name_table_free() {
+  hashmap_string_free(name_table, hashmap_value_free_free);
+  name_table = NULL;
+}
+
 void name_table_init() {
   if (name_table != NULL) {
     name_table_free();
@@ -159,11 +164,6 @@ void name_table_init() {
   name_table_insert("TRUE");
 }
 
-void name_table_free() {
-  hashmap_string_free(name_table, hashmap_value_free_free);
-  name_table = NULL;
-}
-
 name *name_table_insert(const char *lexeme) {
   name *s = name_table_find(lexeme);
   if (s == NULL) {
@@ -179,7 +179,7 @@ name *name_table_find(const char *lexeme) {
 
 // types
 
-types type_list = {0};
+types type_arena = {0};
 
 void type_free(type *type) {
   switch (type->kind) {
@@ -201,22 +201,12 @@ void type_free(type *type) {
   free(type);
 }
 
-void type_list_free() {
-  for (size_t i = 0; i < type_list.len; i++) {
-    type_free(type_list.data[i]);
-  }
-  if (type_list.data) {
-    free(type_list.data);
-  }
-  type_list = (types){0};
-}
-
 type *type_init(type_kind kind) {
   type *t = malloc(sizeof(type));
   assert(t != NULL);
   t->kind = kind;
   t->name = NULL;
-  da_append(&type_list, t);
+  da_append(&type_arena, t);
   return t;
 }
 
@@ -312,31 +302,16 @@ const char *type_str(type *type) {
 
 // symbols
 
+symbols symbol_arena = {0};
+
 symbol *symbol_init(name *ident, symbol_kind kind, type *type) {
   symbol *s = malloc(sizeof(symbol));
   assert(s != NULL);
   s->ident = ident;
   s->kind = kind;
   s->type = type;
-  s->refcount = 1;
+  da_append(&symbol_arena, s);
   return s;
-}
-
-symbol *symbol_use(symbol *symbol) {
-  if (symbol != NULL) {
-    symbol->refcount += 1;
-  }
-  return symbol;
-}
-
-void symbol_free(symbol *symbol) {
-  if (symbol == NULL) {
-    return;
-  }
-  assert(symbol->refcount > 0);
-  if (--symbol->refcount == 0) {
-    free(symbol);
-  }
 }
 
 static const char *symbol_kind_str(symbol *symbol) {
@@ -364,4 +339,24 @@ const char *symbol_str(symbol *symbol) {
   char *buf = str_buffer();
   str_append(buf, "%s %s", symbol_kind_str(symbol), symbol->ident);
   return buf;
+}
+
+// global
+
+void global_arena_free() {
+  for (size_t i = 0; i < symbol_arena.len; i++) {
+    free(symbol_arena.data[i]);
+  }
+  if (symbol_arena.data) {
+    free(symbol_arena.data);
+  }
+  symbol_arena = (symbols){0};
+  for (size_t i = 0; i < type_arena.len; i++) {
+    type_free(type_arena.data[i]);
+  }
+  if (type_arena.data) {
+    free(type_arena.data);
+  }
+  type_arena = (types){0};
+  name_table_free();
 }

@@ -93,8 +93,6 @@ const char *type_str(type *type);
 
 type *type_init(type_kind kind);
 
-void type_list_free();
-
 typedef enum {
   CONSTANT_INVALID,
   CONSTANT_BOOLEAN,
@@ -126,6 +124,12 @@ typedef enum {
   SYMBOL_PROCEDURE
 } symbol_kind;
 
+typedef struct symbols {
+  struct symbol **data;
+  size_t len;
+  size_t cap;
+} symbols;
+
 typedef struct symbol {
   name *ident;
   type *type;
@@ -144,14 +148,14 @@ typedef struct symbol {
       bool declared;
     } procedure;
   };
-
-  uint16_t refcount;
 } symbol;
 
 const char *symbol_str(symbol *symbol);
 
 symbol *symbol_init(name *ident, symbol_kind kind, type *type);
-symbol *symbol_use(symbol *symbol);
-void symbol_free(symbol *symbol);
+
+// global
+
+void global_arena_free();
 
 #endif // GLOBAL_H

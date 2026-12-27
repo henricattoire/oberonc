@@ -71,7 +71,6 @@ int main(int argc, char *argv[]) {
   if (filenames.data) {
     free(filenames.data);
   }
-  type_list_free();
-  name_table_free();
+  global_arena_free();
   return 0;
 }

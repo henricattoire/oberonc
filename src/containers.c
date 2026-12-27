@@ -50,26 +50,20 @@ void hashmap_value_free_none(void *_) {}
 
 int hashmap_string_insert(hashmap_string *map, const char *key, void *value) {
   int idx = map->hashf(key) % HASHMAP_SIZE;
+  hashmap_string_node **node = &map->buckets[idx];
+  while (*node != NULL) {
+    // if already present in map, don't do anything
+    if (strcmp((*node)->key, key) == 0) {
+      return 0;
+    }
+    node = &(*node)->next;
+  }
   hashmap_string_node *new_node = malloc(sizeof(hashmap_string_node));
   assert(new_node != NULL);
   new_node->next = NULL;
   new_node->key = strdup(key);
   new_node->value = value;
-  hashmap_string_node *node = map->buckets[idx];
-  if (node == NULL) {
-    map->buckets[idx] = new_node;
-  } else {
-    while (node->next != NULL) {
-      // if already present in map, don't do anything
-      if (strcmp(node->key, key) == 0) {
-        free(new_node->key);
-        free(new_node);
-        return 0;
-      }
-      node = node->next;
-    }
-    node->next = new_node;
-  }
+  *node = new_node;
   return 1;
 }
 

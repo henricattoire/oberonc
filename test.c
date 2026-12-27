@@ -71,7 +71,8 @@ unsigned long hashmap_string_1_hash(const char *_) { return 1; }
 static char *test_hashmap_string() {
   hashmap_string *hs = hashmap_string_init(NULL);
   mu_assert(hashmap_string_find(hs, "a") == NULL);
-  hashmap_string_insert(hs, "a", "1");
+  mu_assert(hashmap_string_insert(hs, "a", "1") == 1);
+  mu_assert(hashmap_string_insert(hs, "a", "2") == 0);
   hashmap_string_insert(hs, "b", "2");
   mu_assert(strcmp((char *)hashmap_string_find(hs, "a"), "1") == 0);
   mu_assert(strcmp((char *)hashmap_string_find(hs, "b"), "2") == 0);
@@ -1251,6 +1252,7 @@ static char *test_analyze_stmt() {
   mu_check(test_analyzer_analyze_stmt("d := d", &node, 0));
   mu_check(test_analyzer_analyze_stmt("g := i", &node, 0));
   mu_check(test_analyzer_analyze_stmt("b := c", &node, 1));
+  mu_check(test_analyzer_analyze_stmt("f := INTEGER", &node, 1));
   // procedure call
   mu_check(test_analyzer_analyze_stmt("d(f)", &node, 0));
   mu_check(test_analyzer_analyze_stmt("d(\"x\")", &node, 1));
@@ -1488,8 +1490,7 @@ int main() {
     }
     i++;
   }
-  type_list_free();
-  name_table_free();
+  global_arena_free();
   if (i == test_suites_count) {
     printf("ALL TESTS PASSED\n");
   }

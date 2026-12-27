@@ -314,7 +314,6 @@ void ast_node_free(ast_node *node) {
     // N/A
     break;
   }
-  symbol_free(node->sema.symbol);
   if (node->filename != NULL) {
     free(node->filename);
   }
