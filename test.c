@@ -1358,7 +1358,7 @@ static char *test_analyze_declaration() {
   mu_check(test_analyzer_analyze_decl("TYPE h = ARRAY 0 OF CHAR;", &nodes, 1));
   mu_check(
       test_analyzer_analyze_decl("TYPE pi = POINTER TO INTEGER;", &nodes, 1));
-  // type; recursive through forward pointer (resolved by procedure)
+  // type (recursive through forward pointer, resolved by procedure)
   mu_check(test_analyzer_analyze_decl(
       "TYPE q = POINTER TO r; r = RECORD next: q END;"
       "PROCEDURE s(x: q): q; BEGIN RETURN x.next.next END s;",
@@ -1484,8 +1484,9 @@ static char *test_analyze_modules() {
   ast_nodes nodes = {0};
   da_append(&nodes, NULL);
   da_append(&nodes, NULL);
-  char *modules[] = {"./examples/test/Figures.Mod",
-                     "./examples/test/Rectangles.Mod"};
+  // NOTE: importing module goes first, so modules are forced to be sorted
+  char *modules[] = {"./examples/test/Rectangles.Mod",
+                     "./examples/test/Figures.Mod"};
   mu_check(test_analyzer_analyze_modules(2, modules, &nodes));
   ast_nodes_free(nodes);
   return 0;
