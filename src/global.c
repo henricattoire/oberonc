@@ -184,8 +184,12 @@ types type_arena = {0};
 void type_free(type *type) {
   switch (type->kind) {
   case TYPE_RECORD:
-    hashmap_string_free(type->record.public_fields, hashmap_value_free_none);
-    hashmap_string_free(type->record.private_fields, hashmap_value_free_none);
+    for (size_t i = 0; i < type->record.fields.len; i++) {
+      free(type->record.fields.data[i]);
+    }
+    if (type->record.fields.data) {
+      free(type->record.fields.data);
+    }
     break;
   case TYPE_PROCEDURE:
     if (type->procedure.args.data) {
@@ -208,6 +212,17 @@ type *type_init(type_kind kind) {
   t->name = NULL;
   da_append(&type_arena, t);
   return t;
+}
+
+void record_type_add_field(type *record, name *ident, type *type,
+                           bool private) {
+  assert(record->kind == TYPE_RECORD);
+  field *f = calloc(1, sizeof(field));
+  assert(f != NULL);
+  f->ident = ident;
+  f->type = type;
+  f->private = private;
+  da_append(&record->record.fields, f);
 }
 
 static void type_append(char *buf, type *type) {

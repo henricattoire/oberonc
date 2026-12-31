@@ -62,6 +62,19 @@ typedef struct types {
   size_t cap;
 } types;
 
+typedef struct fields {
+  struct field **data;
+  size_t len;
+  size_t cap;
+} fields;
+
+typedef struct field {
+  name *ident;
+  struct type *type;
+  bool private;
+  int64_t offset;
+} field;
+
 typedef struct type {
   type_kind kind;
   // NOTE: used for type 2 str conversion; NULL for basic and anonymous types
@@ -73,8 +86,7 @@ typedef struct type {
       struct type *type;
     } array;
     struct {
-      hashmap_string *public_fields;
-      hashmap_string *private_fields;
+      fields fields;
       struct type *base;
       name *declaring_module;
     } record;
@@ -87,11 +99,16 @@ typedef struct type {
       struct type *return_type; // NULL if invalid, TYPE_VOID if none
     } procedure;
   };
+
+  int64_t size; // 0 if not computed yet
+  int64_t align;
 } type;
 
 const char *type_str(type *type);
 
 type *type_init(type_kind kind);
+
+void record_type_add_field(type *record, name *ident, type *type, bool private);
 
 typedef enum {
   CONSTANT_INVALID,

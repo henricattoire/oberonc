@@ -581,7 +581,7 @@ bool evaluate_oper(constant *lhs, ast_operator_kind oper, constant *rhs,
       } else if (lhs->kind == CONSTANT_INTEGER &&
                  rhs->kind == CONSTANT_INTEGER) {
         result->kind = CONSTANT_INTEGER;
-        // FIXME: overflows
+        // FIXME: integer overflow; also for +, *
         result->value.integer = lhs->value.integer - rhs->value.integer;
       } else if (lhs->kind == CONSTANT_REAL || rhs->kind == CONSTANT_REAL) {
         result->kind = CONSTANT_REAL;
@@ -764,6 +764,15 @@ bool evaluate_constant_expr(ast_node *expr, constant *value) {
   return evaluate_constant(expr, value);
 }
 
+bool record_type_has_field(type *t, name *ident) {
+  for (size_t i = 0; i < t->record.fields.len; i++) {
+    if (strcmp(t->record.fields.data[i]->ident, ident) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 type *get_type(ast_node *node, bool forward_ref_allowed) {
   type *result = NULL;
   if (node == NULL) { // record without base type
@@ -823,20 +832,26 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     result = type_init(TYPE_RECORD);
     result->record.declaring_module = analyzer.current_module->name;
     result->record.base = get_type(node->type.record.base_type, false);
-    result->record.public_fields = hashmap_string_init(NULL);
-    result->record.private_fields = hashmap_string_init(NULL);
+    if (result->record.base != NULL &&
+        result->record.base->kind != TYPE_RECORD) {
+      analyzer_diagnostic(DIAGNOSTIC_ERROR, node->type.record.base_type,
+                          "record base type must be a record");
+      return NULL;
+    }
+    result->record.fields = (fields){0};
     for (size_t i = 0; i < node->type.record.fields.len; i++) {
       ast_node *field = node->type.record.fields.data[i];
       ast_node *ident = field->field.identdef;
       type *field_type = get_type(field->field.type, false);
       name *field_name = ident->identdef.ident;
-      if (ident->identdef.exported) {
-        hashmap_string_insert(result->record.public_fields, field_name,
-                              field_type);
-      } else {
-        hashmap_string_insert(result->record.private_fields, field_name,
-                              field_type);
+      // NOTE: a field may shadow a field of the base type
+      if (record_type_has_field(result, field_name)) {
+        analyzer_diagnostic(DIAGNOSTIC_ERROR, ident, "duplicate field '%s'",
+                            field_name);
+        return NULL;
       }
+      record_type_add_field(result, field_name, field_type,
+                            !ident->identdef.exported);
     }
     break;
   }
@@ -1317,12 +1332,17 @@ type *follow_selector_apply_predefined(ast_node *node, symbol *sym) {
 }
 
 type *find_field(type *t, name *name) {
-  type *result = (type *)hashmap_string_find(t->record.public_fields, name);
-  if (result == NULL &&
-      strcmp(analyzer.current_module->name, t->record.declaring_module) == 0) {
-    result = (type *)hashmap_string_find(t->record.private_fields, name);
+  assert(t->kind == TYPE_RECORD);
+  // NOTE: private fields are only visible in the declaring module
+  bool in_declaring_module =
+      strcmp(analyzer.current_module->name, t->record.declaring_module) == 0;
+  for (size_t i = 0; i < t->record.fields.len; i++) {
+    field *f = t->record.fields.data[i];
+    if ((!f->private || in_declaring_module) && strcmp(f->ident, name) == 0) {
+      return f->type;
+    }
   }
-  return result;
+  return NULL;
 }
 
 type *follow_selector_field(ast_node *node, type *current_type) {

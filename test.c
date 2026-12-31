@@ -912,9 +912,10 @@ static char *test_analyzer_assert_array(type *t, type_kind of, int size) {
 static char *test_analyzer_assert_record(type *t, size_t n, char *fields[],
                                          type *base) {
   mu_check(test_analyzer_assert_type(t, TYPE_RECORD));
+  mu_assert(t->record.fields.len == n);
   for (size_t i = 0; i < n; i++) {
-    mu_assert(hashmap_string_find(t->record.public_fields, fields[i]) != NULL ||
-              hashmap_string_find(t->record.private_fields, fields[i]) != NULL);
+    mu_assert(strcmp(t->record.fields.data[i]->ident, fields[i]) == 0);
+    mu_assert(t->record.fields.data[i]->type != NULL);
   }
   mu_assert(t->record.base == base);
   return 0;
@@ -1020,15 +1021,8 @@ type *test_analyzer_create_record_type(size_t n, char *fieldnames[],
                                        type *base) {
   type *res = type_init(TYPE_RECORD);
   res->record.declaring_module = name_table_find("Expression");
-  res->record.public_fields = hashmap_string_init(NULL);
-  res->record.private_fields = hashmap_string_init(NULL);
   for (size_t i = 0; i < n; i++) {
-    if (exported[i]) {
-      hashmap_string_insert(res->record.public_fields, fieldnames[i], types[i]);
-    } else {
-      hashmap_string_insert(res->record.private_fields, fieldnames[i],
-                            types[i]);
-    }
+    record_type_add_field(res, fieldnames[i], types[i], !exported[i]);
   }
   res->record.base = base;
   return res;
@@ -1358,6 +1352,17 @@ static char *test_analyze_declaration() {
   mu_check(test_analyzer_analyze_decl("TYPE h = ARRAY 0 OF CHAR;", &nodes, 1));
   mu_check(
       test_analyzer_analyze_decl("TYPE pi = POINTER TO INTEGER;", &nodes, 1));
+  // type (record)
+  mu_check(test_analyzer_analyze_decl("TYPE dd = RECORD (e) x: CHAR END;",
+                                      &nodes, 0));
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE da = RECORD x: INTEGER; x: CHAR END;", &nodes, 1));
+  mu_check(test_analyzer_assert_record(lookup_current_scope("da")->type, 1,
+                                       C("x"), NULL));
+  mu_check(test_analyzer_analyze_decl("TYPE db = RECORD x, x: INTEGER END;",
+                                      &nodes, 1));
+  mu_check(test_analyzer_analyze_decl("TYPE dc = RECORD (INTEGER) x: CHAR END;",
+                                      &nodes, 1));
   // type (recursive through forward pointer, resolved by procedure)
   mu_check(test_analyzer_analyze_decl(
       "TYPE q = POINTER TO r; r = RECORD next: q END;"
@@ -1366,7 +1371,9 @@ static char *test_analyze_declaration() {
   type *q = lookup_current_scope("q")->type;
   type *r = lookup_current_scope("r")->type;
   mu_assert(q->pointer.type == r);
-  mu_assert(hashmap_string_find(r->record.private_fields, "next") == q);
+  mu_check(test_analyzer_assert_record(r, 1, C("next"), NULL));
+  mu_assert(r->record.fields.data[0]->type == q);
+  mu_assert(r->record.fields.data[0]->private);
   // var
   mu_check(test_analyzer_analyze_decl("VAR i, j: f;", &nodes, 0));
   sym = lookup_current_scope("j");
