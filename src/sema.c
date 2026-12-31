@@ -789,6 +789,11 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, node, "expected a type");
       return NULL;
     }
+    if (sym != NULL && sym->type == NULL && !forward_ref_allowed) {
+      analyzer_diagnostic(DIAGNOSTIC_ERROR, node,
+                          "invalid or recursive type '%s'", sym->ident);
+      return NULL;
+    }
     if (sym != NULL) {
       result = sym->type;
     }
@@ -832,6 +837,9 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     result = type_init(TYPE_RECORD);
     result->record.declaring_module = analyzer.current_module->name;
     result->record.base = get_type(node->type.record.base_type, false);
+    if (node->type.record.base_type != NULL && result->record.base == NULL) {
+      return NULL;
+    }
     if (result->record.base != NULL &&
         result->record.base->kind != TYPE_RECORD) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, node->type.record.base_type,
@@ -843,6 +851,9 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       ast_node *field = node->type.record.fields.data[i];
       ast_node *ident = field->field.identdef;
       type *field_type = get_type(field->field.type, false);
+      if (field_type == NULL) {
+        return NULL;
+      }
       name *field_name = ident->identdef.ident;
       // NOTE: a field may shadow a field of the base type
       if (record_type_has_field(result, field_name)) {

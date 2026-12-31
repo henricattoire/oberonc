@@ -100,7 +100,7 @@ typedef struct type {
     } procedure;
   };
 
-  int64_t size; // 0 if not computed yet
+  int64_t width; // 0 if not computed yet
   int64_t align;
 } type;
 

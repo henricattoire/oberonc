@@ -1374,6 +1374,10 @@ static char *test_analyze_declaration() {
   mu_check(test_analyzer_assert_record(r, 1, C("next"), NULL));
   mu_assert(r->record.fields.data[0]->type == q);
   mu_assert(r->record.fields.data[0]->private);
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE rb = RECORD next: POINTER TO rb END;", &nodes, 0));
+  mu_check(
+      test_analyzer_analyze_decl("TYPE ra = RECORD x: ra END;", &nodes, 1));
   // var
   mu_check(test_analyzer_analyze_decl("VAR i, j: f;", &nodes, 0));
   sym = lookup_current_scope("j");

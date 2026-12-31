@@ -21,8 +21,13 @@ The asterisk in PROCEDURE* is an optional hint in the specification. It is accep
 This implementation considers every procedure declared at module scope to be assignable to variables
 and usable as a parameter to other functions.
 
-* Strings 
+* Strings
 
 Strings with one character (e.g., "a") are always a character constant, never a string. They cannot be
 assigned to, compared with or copied to an array of characters. Use an array of characters with size 1
-to denote such a string. 
+to denote such a string.
+
+* Recursive types
+
+The specification does not explicitly say whether a type can refer to itself in its own declaration.
+This implementation only allows it through a pointer.
