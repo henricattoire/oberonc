@@ -1357,8 +1357,8 @@ static char *test_analyze_declaration() {
                                       &nodes, 0));
   mu_check(test_analyzer_analyze_decl(
       "TYPE da = RECORD x: INTEGER; x: CHAR END;", &nodes, 1));
-  mu_check(test_analyzer_assert_record(lookup_current_scope("da")->type, 1,
-                                       C("x"), NULL));
+  sym = lookup_current_scope("da");
+  mu_assert(sym != NULL && sym->type == NULL);
   mu_check(test_analyzer_analyze_decl("TYPE db = RECORD x, x: INTEGER END;",
                                       &nodes, 1));
   mu_check(test_analyzer_analyze_decl("TYPE dc = RECORD (INTEGER) x: CHAR END;",
