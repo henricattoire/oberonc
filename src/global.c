@@ -2,6 +2,7 @@
 #include "global.h"
 #include "containers.h"
 #include "str.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -205,13 +206,49 @@ void type_free(type *type) {
   free(type);
 }
 
+int64_t type_kind_width(type_kind kind) {
+  switch (kind) {
+  case TYPE_BOOLEAN:
+  case TYPE_CHAR:
+  case TYPE_SHORTINT:
+    return 1;
+  case TYPE_INTEGER:
+  case TYPE_REAL:
+    return 4;
+  case TYPE_LONGINT:
+  case TYPE_LONGREAL:
+  case TYPE_SET:
+  case TYPE_POINTER:
+  case TYPE_PROCEDURE:
+  case TYPE_NIL:
+    return 8;
+  case TYPE_ARRAY:
+  case TYPE_RECORD:
+  case TYPE_STRING:
+  case TYPE_VOID:
+    break;
+  }
+  return 0;
+}
+
 type *type_init(type_kind kind) {
   type *t = calloc(1, sizeof(type));
   assert(t != NULL);
   t->kind = kind;
   t->name = NULL;
+  // NOTE: alignment is equal to width for basic types, see System V ABI
+  // (AMD64),
+  //       section 3.1.2 Data Representation
+  t->width = type_kind_width(kind);
+  t->align = t->width;
   da_append(&type_arena, t);
   return t;
+}
+
+int64_t align_up(int64_t n, int64_t align) {
+  // https://en.wikipedia.org/wiki/Data_structure_alignment#Computing_padding
+  assert(align > 0 && ceil(log2(align)) == floor(log2(align)));
+  return (n + align - 1) & ~(align - 1);
 }
 
 void record_type_add_field(type *record, name *ident, type *type,
@@ -222,6 +259,12 @@ void record_type_add_field(type *record, name *ident, type *type,
   f->ident = ident;
   f->type = type;
   f->private = private;
+  f->offset = align_up(record->width, type->align);
+  record->width = f->offset + type->width;
+  // NOTE: record alignment is equal to width of largest basic type
+  if (type->align > record->align) {
+    record->align = type->align;
+  }
   da_append(&record->record.fields, f);
 }
 

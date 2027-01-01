@@ -800,11 +800,21 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
     break;
   }
   case AST_TYPE_ARRAY: {
-    result = type_init(TYPE_ARRAY);
-    result->array.size = -1; // NOTE: open array has no sizes list
-    result->array.type = NULL;
-    type *current = result;
-    for (size_t i = 0; i < node->type.array.sizes.len; i++) {
+    type *element = get_type(node->type.array.type, false);
+    // invalid element type
+    if (element == NULL) {
+      return NULL;
+    }
+    // open array
+    if (node->type.array.sizes.len == 0) {
+      result = type_init(TYPE_ARRAY);
+      result->array.size = -1;
+      result->array.type = element;
+      break;
+    }
+    // NOTE: loop from innermost to outermost array
+    size_t i = node->type.array.sizes.len - 1;
+    while (true) {
       ast_node *expr = node->type.array.sizes.data[i];
       constant c = {0};
       if (!evaluate_constant_expr(expr, &c) || c.kind != CONSTANT_INTEGER ||
@@ -813,23 +823,16 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
                             "array size must be a constant positive integer");
         return NULL;
       }
-      if (c.value.integer == 0) {
-        analyzer_diagnostic(DIAGNOSTIC_WARNING, expr, "array size is zero");
+      result = type_init(TYPE_ARRAY);
+      result->array.size = c.value.integer;
+      result->array.type = element;
+      result->width = result->array.size * element->width;
+      result->align = element->align;
+      element = result;
+      if (i == 0) {
+        break;
       }
-      current->array.size = c.value.integer;
-      // outer arrays point to next array
-      if (i != node->type.array.sizes.len - 1) {
-        type *next = type_init(TYPE_ARRAY);
-        next->array.type = NULL;
-        current->array.type = next;
-        current = next;
-      }
-    }
-    // innermost array has the element type
-    current->array.type = get_type(node->type.array.type, false);
-    // invalid element type
-    if (current->array.type == NULL) {
-      result = NULL;
+      i--;
     }
     break;
   }
@@ -845,6 +848,14 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       analyzer_diagnostic(DIAGNOSTIC_ERROR, node->type.record.base_type,
                           "record base type must be a record");
       return NULL;
+    }
+    // NOTE: fields of the base type come first, including its padding
+    if (result->record.base != NULL) {
+      result->width = result->record.base->width;
+      result->align = result->record.base->align;
+    } else {
+      result->width = 0;
+      result->align = 1;
     }
     result->record.fields = (fields){0};
     for (size_t i = 0; i < node->type.record.fields.len; i++) {
@@ -864,6 +875,7 @@ type *get_type(ast_node *node, bool forward_ref_allowed) {
       record_type_add_field(result, field_name, field_type,
                             !ident->identdef.exported);
     }
+    result->width = align_up(result->width, result->align);
     break;
   }
   case AST_TYPE_POINTER: {

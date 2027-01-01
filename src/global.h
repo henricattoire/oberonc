@@ -100,13 +100,15 @@ typedef struct type {
     } procedure;
   };
 
-  int64_t width; // 0 if not computed yet
-  int64_t align;
+  int64_t width;
+  int64_t align; // 0 if not computed yet
 } type;
 
 const char *type_str(type *type);
 
 type *type_init(type_kind kind);
+
+int64_t align_up(int64_t n, int64_t align);
 
 void record_type_add_field(type *record, name *ident, type *type, bool private);
 

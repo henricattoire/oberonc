@@ -1516,9 +1516,94 @@ static char *sema_testsuite() {
   return 0;
 }
 
+char *test_codegen_assert_layout(char *name, int64_t width, int64_t align) {
+  symbol *sym = lookup(name);
+  mu_assert(sym != NULL && sym->type != NULL);
+  mu_assert(sym->type->width == width);
+  mu_assert(sym->type->align == align);
+  return 0;
+}
+
+char *test_codegen_assert_offsets(char *name, size_t n, int64_t offsets[]) {
+  type *t = lookup(name)->type;
+  mu_check(test_analyzer_assert_type(t, TYPE_RECORD));
+  mu_assert(t->record.fields.len == n);
+  for (size_t i = 0; i < n; i++) {
+    mu_assert(t->record.fields.data[i]->offset == offsets[i]);
+  }
+  return 0;
+}
+
+static char *test_codegen_basic_layout() {
+  ast_nodes nodes = {0};
+  test_analyzer_start("Layout");
+  mu_check(test_codegen_assert_layout("BOOLEAN", 1, 1));
+  mu_check(test_codegen_assert_layout("CHAR", 1, 1));
+  mu_check(test_codegen_assert_layout("SHORTINT", 1, 1));
+  mu_check(test_codegen_assert_layout("INTEGER", 4, 4));
+  mu_check(test_codegen_assert_layout("LONGINT", 8, 8));
+  mu_check(test_codegen_assert_layout("REAL", 4, 4));
+  mu_check(test_codegen_assert_layout("LONGREAL", 8, 8));
+  mu_check(test_codegen_assert_layout("SET", 8, 8));
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE a = POINTER TO b; b = RECORD x: CHAR END;"
+      "c = PROCEDURE (x: CHAR): CHAR;",
+      &nodes, 0));
+  mu_check(test_codegen_assert_layout("a", 8, 8));
+  mu_check(test_codegen_assert_layout("c", 8, 8));
+  test_analyzer_nodes_end(&nodes);
+  return 0;
+}
+
+static char *test_codegen_array_layout() {
+  ast_nodes nodes = {0};
+  test_analyzer_start("Layout");
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE a = ARRAY 10 OF CHAR; b = ARRAY 2, 3 OF INTEGER;"
+      "c = ARRAY 4 OF b; d = RECORD x: LONGINT; y: CHAR END;"
+      "e = ARRAY 3 OF d;",
+      &nodes, 0));
+  mu_check(test_codegen_assert_layout("a", 10, 1));
+  mu_check(test_codegen_assert_layout("b", 24, 4));
+  type *inner = lookup("b")->type->array.type;
+  mu_assert(inner->width == 12 && inner->align == 4);
+  mu_check(test_codegen_assert_layout("c", 96, 4));
+  mu_check(test_codegen_assert_layout("e", 48, 8));
+  // open array has no static width
+  mu_check(test_analyzer_analyze_decl(
+      "PROCEDURE p(x: ARRAY OF ARRAY OF CHAR); END p;", &nodes, 0));
+  type *open = lookup("p")->type->procedure.args.data[0];
+  mu_assert(open->width == 0 && open->align == 0);
+  test_analyzer_nodes_end(&nodes);
+  return 0;
+}
+
+static char *test_codegen_record_layout() {
+  ast_nodes nodes = {0};
+  test_analyzer_start("Layout");
+  mu_check(test_analyzer_analyze_decl(
+      "TYPE a = RECORD x: CHAR; y: INTEGER; z: CHAR END;"
+      "b = RECORD (a) x: CHAR; y: LONGINT END;"
+      "c = RECORD x: CHAR; y: a END;"
+      "d = RECORD x: CHAR; y: ARRAY 3 OF INTEGER; z: CHAR END;",
+      &nodes, 0));
+  mu_check(test_codegen_assert_layout("a", 12, 4));
+  mu_check(test_codegen_assert_offsets("a", 3, (int64_t[]){0, 4, 8}));
+  mu_check(test_codegen_assert_layout("b", 24, 8));
+  mu_check(test_codegen_assert_offsets("b", 2, (int64_t[]){12, 16}));
+  mu_check(test_codegen_assert_layout("c", 16, 4));
+  mu_check(test_codegen_assert_offsets("c", 2, (int64_t[]){0, 4}));
+  mu_check(test_codegen_assert_layout("d", 20, 4));
+  mu_check(test_codegen_assert_offsets("d", 3, (int64_t[]){0, 4, 16}));
+  test_analyzer_nodes_end(&nodes);
+  return 0;
+}
+
 static char *codegen_testsuite() {
   printf("SUITE code generation\n");
-  // TODO
+  mu_run_test(test_codegen_basic_layout);
+  mu_run_test(test_codegen_array_layout);
+  mu_run_test(test_codegen_record_layout);
   return 0;
 }
 
